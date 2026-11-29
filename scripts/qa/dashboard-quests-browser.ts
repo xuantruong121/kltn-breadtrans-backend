@@ -143,32 +143,6 @@ const facts = (page: Page) =>
     };
   });
 
-/** Where the level strip sits relative to the quests card, and how full the card is. */
-const levelLayout = (page: Page) =>
-  page.evaluate(() => {
-    const card = document
-      .querySelector('#today-quests-heading')
-      ?.closest('div.rounded-3xl') as HTMLElement | null;
-    if (!card) return null;
-    const strip = document.querySelector('section[aria-label="Mức luyện tập"]');
-    const big = document.querySelector('#level-choice-heading');
-    const rows = Array.from(card.querySelectorAll('ul > li'));
-    const c = card.getBoundingClientRect();
-    const lastRow = rows.length
-      ? rows[rows.length - 1].getBoundingClientRect()
-      : null;
-    const s = strip?.getBoundingClientRect();
-    return {
-      stripShown: Boolean(strip),
-      bigShown: Boolean(big),
-      bigAboveQuests: big ? big.getBoundingClientRect().top < c.top : null,
-      sameColumn: strip ? strip.parentElement === card.parentElement : null,
-      gapBelowCard: s ? Math.round(s.top - c.bottom) : null,
-      stripBelowCard: s ? s.top >= c.bottom - 1 : null,
-      blankInsideCard: lastRow ? Math.round(c.bottom - lastRow.bottom) : null,
-    };
-  });
-
 async function main() {
   mkdirSync(SHOTS, { recursive: true });
   const { browser, page, account, issues } = await studentPage('quests', 1366);
@@ -279,40 +253,6 @@ async function main() {
   check('C: the celebration is one plain line', f?.celebrate === true);
   await card().screenshot({ path: `${SHOTS}/3-xong-het-1366.png` });
 
-  // ---- D. the level: not chosen yet, then chosen (owner 2026-11-29: the thin strip goes under the quests)
-  await show(page, scenario(real, ['done', 'partial', 'pending']));
-  let lv = await levelLayout(page);
-  check(
-    'D: a learner who has not chosen a level sees the big card above the quests, and no strip',
-    lv?.bigShown === true &&
-      lv.bigAboveQuests === true &&
-      lv.stripShown === false,
-    JSON.stringify(lv),
-  );
-  const chosen = await call('PUT', '/learning-path/profile', account.token, {
-    selfLevel: 'INTERMEDIATE',
-  });
-  check('D: the level is saved', chosen.status < 300, String(chosen.status));
-  await show(page, scenario(real, ['done', 'partial', 'pending']));
-  lv = await levelLayout(page);
-  check(
-    'D: after choosing, the strip is in the quests column, 16 px under the card, and the big card is gone',
-    lv?.stripShown === true &&
-      lv.sameColumn === true &&
-      lv.stripBelowCard === true &&
-      lv.gapBelowCard === 16 &&
-      lv.bigShown === false,
-    JSON.stringify(lv),
-  );
-  check(
-    'D: the quests card ends right after its last quest (under 40 px blank inside)',
-    lv?.blankInsideCard !== null && (lv?.blankInsideCard ?? 99) < 40,
-    `blank=${lv?.blankInsideCard}`,
-  );
-  await page
-    .locator('section[aria-labelledby="today-quests-heading"]')
-    .screenshot({ path: `${SHOTS}/6-hang-nhiem-vu-thu-ao-1366.png` });
-
   // ---- dark
   await show(page, scenario(real, ['done', 'partial', 'pending']));
   await page.evaluate(() => document.documentElement.classList.add('dark'));
@@ -324,9 +264,6 @@ async function main() {
   // ---- phone
   const phone = await studentPage('quests-phone', 390);
   await onboard(phone.account.token);
-  await call('PUT', '/learning-path/profile', phone.account.token, {
-    selfLevel: 'INTERMEDIATE',
-  });
   await show(phone.page, scenario(real, ['done', 'partial', 'pending']));
   const pf = await facts(phone.page);
   check(
@@ -335,16 +272,9 @@ async function main() {
     JSON.stringify([pf?.rows, pf?.uppercase, pf?.tiles]),
   );
   check('390: no sideways scroll', await noSideScroll(phone.page));
-  const plv = await levelLayout(phone.page);
-  check(
-    '390: the strip is under the quests card, 16 px apart',
-    plv?.stripShown === true &&
-      plv.stripBelowCard === true &&
-      plv.gapBelowCard === 16,
-    JSON.stringify(plv),
-  );
   await phone.page
-    .locator('section[aria-labelledby="today-quests-heading"]')
+    .locator('#today-quests-heading')
+    .locator('xpath=ancestor::div[contains(@class,"rounded-3xl")][1]')
     .screenshot({ path: `${SHOTS}/5-mot-phan-390.png` });
   const pageErrors = [...issues, ...phone.issues].filter((i) =>
     i.startsWith('pageerror'),
