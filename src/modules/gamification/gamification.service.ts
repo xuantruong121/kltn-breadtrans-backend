@@ -37,6 +37,7 @@ import {
 import { arenaStats } from './arena-stats.logic';
 import {
   streakMilestone,
+  bestStreak,
   xpLevel,
   LEAGUE_TIERS,
   weeklyNextTier,
@@ -1215,6 +1216,7 @@ export class GamificationService {
             data: {
               userId,
               streakCount: 1,
+              longestStreak: 1,
               lastStreakUpdate: now,
             },
           });
@@ -1227,7 +1229,11 @@ export class GamificationService {
         if (!lastUpdate) {
           await client.userStats.update({
             where: { userId },
-            data: { streakCount: 1, lastStreakUpdate: now },
+            data: {
+              streakCount: 1,
+              longestStreak: bestStreak(stats.longestStreak, 1),
+              lastStreakUpdate: now,
+            },
           });
           return;
         }
@@ -1242,6 +1248,7 @@ export class GamificationService {
               where: { userId },
               data: {
                 streakCount: 1,
+                longestStreak: bestStreak(stats.longestStreak, 1),
                 lastStreakUpdate: now,
               },
             });
@@ -1277,6 +1284,10 @@ export class GamificationService {
             where: { userId },
             data: {
               streakCount: { increment: 1 },
+              longestStreak: bestStreak(
+                stats.longestStreak,
+                stats.streakCount + 1,
+              ),
               lastStreakUpdate: now,
             },
           });
@@ -1289,6 +1300,10 @@ export class GamificationService {
               data: {
                 streakFreezes: { decrement: 1 },
                 streakCount: { increment: 1 },
+                longestStreak: bestStreak(
+                  stats.longestStreak,
+                  stats.streakCount + 1,
+                ),
                 lastStreakUpdate: now,
               },
             });
@@ -1309,6 +1324,7 @@ export class GamificationService {
               where: { userId },
               data: {
                 streakCount: 1,
+                longestStreak: bestStreak(stats.longestStreak, 1),
                 lastStreakUpdate: now,
               },
             });

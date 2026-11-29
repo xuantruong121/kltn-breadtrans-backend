@@ -1,6 +1,7 @@
 import {
   RANKING_METRICS,
   activityText,
+  bestStreak,
   leagueStanding,
   periodStart,
   rankingDisplayName,
@@ -229,5 +230,17 @@ describe('leagueStanding with no XP this week', () => {
 describe('RANKING_METRICS', () => {
   it('lists the supported metrics in order', () => {
     expect(RANKING_METRICS).toEqual(['xp', 'time', 'streak', 'referral']);
+  });
+});
+
+describe('bestStreak', () => {
+  it('never loses an earlier record and floors decimal values', () => {
+    expect(bestStreak(8, 1)).toBe(8);
+    expect(bestStreak(3, 4)).toBe(4);
+    expect(bestStreak(0, 1)).toBe(1);
+    expect(bestStreak(null, 2)).toBe(2);
+    expect(bestStreak(undefined, 1)).toBe(1);
+    expect(bestStreak(5, 5)).toBe(5);
+    expect(bestStreak(2, 3.9)).toBe(3);
   });
 });

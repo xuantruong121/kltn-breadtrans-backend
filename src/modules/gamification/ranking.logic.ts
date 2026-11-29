@@ -73,6 +73,19 @@ export function streakMilestone(before: number, after: number): number | null {
   return STREAK_MILESTONES.find((m) => before < m && after >= m) ?? null;
 }
 
+/**
+ * A learner's best streak after the running one changed to `next`: it only
+ * ever grows, so ending a streak never takes the record away (owner
+ * 2026-11-29; the column is UserStats.longestStreak).
+ */
+export function bestStreak(
+  previous: number | null | undefined,
+  next: number,
+): number {
+  const best = Math.floor(Number(previous) || 0);
+  return Math.max(best, Math.floor(Number(next) || 0));
+}
+
 export const LEAGUE_TIERS = ['Đồng', 'Bạc', 'Vàng', 'Bạch Kim', 'Kim Cương'];
 
 /**

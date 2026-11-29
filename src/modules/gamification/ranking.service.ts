@@ -142,6 +142,18 @@ export class RankingService {
         level: mine?.level ?? 1,
         tier: mine?.tier ?? 'Đồng',
         league: await this.league(currentUserId),
+        // On the streak board a learner also sees their own record.
+        ...(metric === 'streak'
+          ? {
+              record:
+                (
+                  await this.prisma.userStats.findUnique({
+                    where: { userId: currentUserId },
+                    select: { longestStreak: true },
+                  })
+                )?.longestStreak ?? 0,
+            }
+          : {}),
       };
     }
     return {
@@ -153,12 +165,27 @@ export class RankingService {
     };
   }
 
+  /** The student with the longest streak ever (UserStats.longestStreak). */
+  private async bestStreakHolder(): Promise<
+    { userId: number; value: number } | undefined
+  > {
+    const row = await this.prisma.userStats.findFirst({
+      where: { longestStreak: { gt: 0 }, user: { role: Role.STUDENT } },
+      orderBy: [{ longestStreak: 'desc' }, { userId: 'asc' }],
+      select: { userId: true, longestStreak: true },
+    });
+    return row ? { userId: row.userId, value: row.longestStreak } : undefined;
+  }
+
   async getHallOfFame() {
     const [xp] = await this.top('xp', 'all', null, 1);
-    const [streak] = await this.top('streak', 'all', null, 1);
+    // The hall keeps the record, not the streak running today.
+    const streak = await this.bestStreakHolder();
     const [referral] = await this.top('referral', 'all', null, 1);
     const people = await this.people(
-      [xp, streak, referral].filter(Boolean).map((r) => r.userId),
+      [xp, streak, referral]
+        .filter((r): r is { userId: number; value: number } => Boolean(r))
+        .map((r) => r.userId),
     );
     const pick = (row?: { userId: number; value: number }): HallOfFameEntry => {
       const p = row && people.get(row.userId);

@@ -1712,6 +1712,107 @@ describe('pet EXP that goes with Arena and flashcard XP', () => {
   });
 });
 
+describe('recordStreakActivity keeps the best streak', () => {
+  const yesterday = new Date('2026-11-14T05:00:00Z');
+  const threeDaysAgo = new Date('2026-11-12T05:00:00Z');
+
+  const setup = (stats: any) => {
+    const tx: any = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      userStats: {
+        findUnique: jest.fn().mockResolvedValue(stats),
+        update: jest.fn().mockResolvedValue({}),
+        create: jest.fn().mockResolvedValue({}),
+      },
+      notification: { create: jest.fn().mockResolvedValue({}) },
+      learnerEvent: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const prisma: any = {
+      $transaction: jest.fn((cb: (arg: any) => any) => cb(tx)),
+    };
+    const service = new GamificationService(
+      prisma,
+      { emit: jest.fn() } as any,
+      {} as any,
+    );
+    return { tx, service };
+  };
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: new Date('2026-11-15T05:00:00Z') });
+  });
+
+  afterEach(() => jest.useRealTimers());
+
+  it('starts both streakCount and longestStreak at 1 when no row exists', async () => {
+    const { tx, service } = setup(null);
+    await service.recordStreakActivity(7, tx);
+    expect(tx.userStats.create.mock.calls[0][0].data).toEqual(
+      expect.objectContaining({
+        streakCount: 1,
+        longestStreak: 1,
+      }),
+    );
+  });
+
+  it('grows longestStreak on a consecutive day', async () => {
+    const { tx, service } = setup({
+      userId: 7,
+      streakCount: 4,
+      longestStreak: 4,
+      streakFreezes: 0,
+      lastStreakUpdate: yesterday,
+    });
+    await service.recordStreakActivity(7, tx);
+    const data = tx.userStats.update.mock.calls[0][0].data;
+    expect(data.streakCount).toEqual({ increment: 1 });
+    expect(data.longestStreak).toBe(5);
+  });
+
+  it('keeps an earlier higher longestStreak on a consecutive day', async () => {
+    const { tx, service } = setup({
+      userId: 7,
+      streakCount: 2,
+      longestStreak: 9,
+      streakFreezes: 0,
+      lastStreakUpdate: yesterday,
+    });
+    await service.recordStreakActivity(7, tx);
+    const data = tx.userStats.update.mock.calls[0][0].data;
+    expect(data.streakCount).toEqual({ increment: 1 });
+    expect(data.longestStreak).toBe(9);
+  });
+
+  it('keeps longestStreak when a missed day resets streakCount without shields', async () => {
+    const { tx, service } = setup({
+      userId: 7,
+      streakCount: 8,
+      longestStreak: 8,
+      streakFreezes: 0,
+      lastStreakUpdate: threeDaysAgo,
+    });
+    await service.recordStreakActivity(7, tx);
+    const data = tx.userStats.update.mock.calls[0][0].data;
+    expect(data.streakCount).toBe(1);
+    expect(data.longestStreak).toBe(8);
+  });
+
+  it('grows longestStreak when a shield saves a missed day', async () => {
+    const { tx, service } = setup({
+      userId: 7,
+      streakCount: 8,
+      longestStreak: 8,
+      streakFreezes: 1,
+      lastStreakUpdate: threeDaysAgo,
+    });
+    await service.recordStreakActivity(7, tx);
+    const data = tx.userStats.update.mock.calls[0][0].data;
+    expect(data.streakCount).toEqual({ increment: 1 });
+    expect(data.longestStreak).toBe(9);
+  });
+});
+
 describe('getTodayDateKey', () => {
   afterEach(() => jest.useRealTimers());
 
