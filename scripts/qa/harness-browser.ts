@@ -105,7 +105,14 @@ export async function studentPage(
     waitUntil: 'networkidle',
     timeout: 120_000,
   });
-  await page.click('button[aria-controls="email-login-panel"]');
+  // A click that lands before React has hydrated does nothing, and the panel
+  // never opens (seen on the harness dev server): click until it is expanded.
+  const emailToggle = page.locator('button[aria-controls="email-login-panel"]');
+  for (let attempt = 0; attempt < 6; attempt++) {
+    if ((await emailToggle.getAttribute('aria-expanded')) === 'true') break;
+    await emailToggle.click();
+    await page.waitForTimeout(1000);
+  }
   await page.fill('input[name="email"]', account.email);
   await page.fill('input[name="password"]', account.password);
   await page.click('#email-login-panel button[type="submit"]');
