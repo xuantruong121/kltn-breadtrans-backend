@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma, ReferralStatus, Role } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TtlMemo } from '../../common/utils/ttl-memo';
+import { getBusinessDayKey } from '../../common/time/business-time.util';
 import {
   RANKING_METRICS,
   RANKING_PERIODS,
@@ -361,6 +362,20 @@ export class RankingService {
         ORDER BY value DESC, ph."userId" ASC`;
       return rows.map((r) => ({ userId: r.userId, value: Number(r.value) }));
     }
+    if (metric === 'time') {
+      // StudyTime rows carry the learner day; a period starts on its first day.
+      const fromDay = start ? getBusinessDayKey(start) : null;
+      const rows = await this.prisma.$queryRaw<
+        { userId: number; value: number }[]
+      >`
+        SELECT st."userId" AS "userId", SUM(st.seconds)::int AS value
+        FROM "StudyTime" st JOIN "User" u ON u.id = st."userId"
+        WHERE u.role = 'STUDENT'
+          ${fromDay ? Prisma.sql`AND st."dayKey" >= ${fromDay}` : Prisma.empty}
+        GROUP BY st."userId" HAVING SUM(st.seconds) > 0
+        ORDER BY value DESC, st."userId" ASC`;
+      return rows.map((r) => ({ userId: r.userId, value: Number(r.value) }));
+    }
     if (metric === 'streak') {
       const rows = await this.prisma.userStats.findMany({
         where: { streakCount: { gt: 0 }, user: student },
@@ -400,6 +415,16 @@ export class RankingService {
         _sum: { points: true },
       });
       return sum._sum.points ?? 0;
+    }
+    if (metric === 'time') {
+      const sum = await this.prisma.studyTime.aggregate({
+        where: {
+          userId,
+          ...(start ? { dayKey: { gte: getBusinessDayKey(start) } } : {}),
+        },
+        _sum: { seconds: true },
+      });
+      return sum._sum.seconds ?? 0;
     }
     if (metric === 'streak') {
       const row = await this.prisma.userStats.findUnique({

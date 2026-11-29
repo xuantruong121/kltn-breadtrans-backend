@@ -1,4 +1,5 @@
 import {
+  RANKING_METRICS,
   activityText,
   leagueStanding,
   periodStart,
@@ -222,5 +223,11 @@ describe('leagueStanding with no XP this week', () => {
     });
     expect(s.inDemotionZone).toBe(false);
     expect(s.xpToLeaveDemotion).toBeNull();
+  });
+});
+
+describe('RANKING_METRICS', () => {
+  it('lists the supported metrics in order', () => {
+    expect(RANKING_METRICS).toEqual(['xp', 'time', 'streak', 'referral']);
   });
 });

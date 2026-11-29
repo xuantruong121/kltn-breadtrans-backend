@@ -6,9 +6,14 @@
 import { vietnamDayStart } from '../events/arena-questions.logic';
 import { BUSINESS_ROLLOVER_DELAY_MS } from '../../common/time/business-time.util';
 
-export type RankingMetric = 'xp' | 'streak' | 'referral';
+export type RankingMetric = 'xp' | 'time' | 'streak' | 'referral';
 export type RankingPeriod = 'today' | 'week' | 'month' | 'all';
-export const RANKING_METRICS: RankingMetric[] = ['xp', 'streak', 'referral'];
+export const RANKING_METRICS: RankingMetric[] = [
+  'xp',
+  'time',
+  'streak',
+  'referral',
+];
 export const RANKING_PERIODS: RankingPeriod[] = [
   'today',
   'week',
