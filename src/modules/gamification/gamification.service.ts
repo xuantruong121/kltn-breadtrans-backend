@@ -73,7 +73,7 @@ export function getTodayDateKey(timeZone = 'Asia/Ho_Chi_Minh'): string {
   return formatter.format(new Date());
 }
 
-export const SATIETY_DECAY_INTERVAL_HOURS = 4;
+export const SATIETY_DECAY_INTERVAL_HOURS = 2;
 export const SATIETY_DECAY_AMOUNT = 8;
 
 export const HAPPINESS_DECAY_INTERVAL_HOURS = 24;
@@ -102,7 +102,12 @@ export interface SpeciesPetState {
   happiness: number;
   satiety: number;
   lastFedAt: string | null;
+  /** When `satiety` last stood at its stored value: moves by whole 2-hour steps only. */
   stateUpdatedAt: string;
+  /** Same for `happiness` (24-hour steps); absent in data from before 2026-11-29. */
+  happinessUpdatedAt?: string;
+  /** Same for `health`, only while starving (satiety under 20); null otherwise. */
+  healthUpdatedAt?: string | null;
   dailyFeedDateKey: string | null;
   dailyFeedCount: number;
   dailyRewardedFeedCount: number;
@@ -202,86 +207,111 @@ export function normalizeSpeciesPetState(
   };
 }
 
+const HOUR_MS = 60 * 60 * 1000;
+
+function isoToMs(value: unknown): number | null {
+  if (typeof value !== 'string') return null;
+  const ms = new Date(value).getTime();
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/**
+ * Brings a pet's satiety, happiness and health up to `now`.
+ *
+ * Each stat keeps its own clock and moves it by whole steps only, so the part
+ * of a step not yet elapsed is never lost however often the pet is opened
+ * (owner 2026-11-29: opening the pet used to reset the clock, so a pet opened
+ * every few hours never lost health or happiness). Satiety falls 8 every 2
+ * hours; happiness 5 every 24 hours; health 5 every 6 hours, counted from the
+ * moment satiety went under 20 and only while it stays there.
+ */
 export function reconcilePetDecay(
   state: SpeciesPetState,
   now = new Date(),
 ): { state: SpeciesPetState; changed: boolean } {
   const updated = { ...state };
-  const lastUpdate = new Date(updated.stateUpdatedAt || now).getTime();
+  const anchorMs = new Date(updated.stateUpdatedAt || now).getTime();
   const nowMs = now.getTime();
-  if (Number.isNaN(lastUpdate) || nowMs <= lastUpdate) {
+  if (Number.isNaN(anchorMs) || nowMs <= anchorMs) {
     return { state: updated, changed: false };
   }
 
-  const elapsedHours = (nowMs - lastUpdate) / (1000 * 60 * 60);
-  if (elapsedHours < 0.01) {
-    return { state: updated, changed: false };
-  }
-
+  const satietyStepMs = SATIETY_DECAY_INTERVAL_HOURS * HOUR_MS;
+  const initialSatiety = updated.satiety;
   let changed = false;
 
-  // 1. Satiety decay: -8 every 4 hours
-  const satietySteps = Math.floor(elapsedHours / SATIETY_DECAY_INTERVAL_HOURS);
-  const initialSatiety = updated.satiety;
+  // 1. Satiety: -8 every 2 hours; the clock moves to the last whole step.
+  const satietySteps = Math.floor((nowMs - anchorMs) / satietyStepMs);
   if (satietySteps > 0) {
-    const newSatiety = Math.min(
+    updated.satiety = Math.min(
       100,
       Math.max(0, initialSatiety - satietySteps * SATIETY_DECAY_AMOUNT),
     );
-    if (newSatiety !== updated.satiety) {
-      updated.satiety = newSatiety;
-      changed = true;
-    }
+    updated.stateUpdatedAt = new Date(
+      anchorMs + satietySteps * satietyStepMs,
+    ).toISOString();
+    changed = true;
   }
 
-  // 2. Happiness decay: -5 every 24 hours (independent of feeding)
-  const happinessSteps = Math.floor(
-    elapsedHours / HAPPINESS_DECAY_INTERVAL_HOURS,
-  );
+  // 2. Happiness: -5 every 24 hours, on its own clock (independent of feeding).
+  // Data from before the clock existed starts it at the old satiety clock.
+  const happinessFrom = isoToMs(updated.happinessUpdatedAt) ?? anchorMs;
+  const happinessSteps =
+    nowMs > happinessFrom
+      ? Math.floor(
+          (nowMs - happinessFrom) / (HAPPINESS_DECAY_INTERVAL_HOURS * HOUR_MS),
+        )
+      : 0;
   if (happinessSteps > 0) {
-    const newHappiness = Math.min(
+    updated.happiness = Math.min(
       100,
       Math.max(0, updated.happiness - happinessSteps * HAPPINESS_DECAY_AMOUNT),
     );
-    if (newHappiness !== updated.happiness) {
-      updated.happiness = newHappiness;
-      changed = true;
-    }
+  }
+  const happinessClock = new Date(
+    happinessFrom + happinessSteps * HAPPINESS_DECAY_INTERVAL_HOURS * HOUR_MS,
+  ).toISOString();
+  if (updated.happinessUpdatedAt !== happinessClock) {
+    updated.happinessUpdatedAt = happinessClock;
+    changed = true;
   }
 
-  // 3. Health decay: -5 every 6 hours ONLY when satiety remains below 20 (starvation)
-  let starvationHours = 0;
+  // 3. Health: -5 every 6 hours counted from when satiety went under 20, only
+  // while it stays there. A pet already starving keeps its own clock.
+  let healthFrom: number;
   if (initialSatiety < STARVATION_THRESHOLD) {
-    starvationHours = elapsedHours;
+    healthFrom = isoToMs(updated.healthUpdatedAt) ?? anchorMs;
   } else {
     const stepsToStarvation =
       Math.floor(
         (initialSatiety - STARVATION_THRESHOLD) / SATIETY_DECAY_AMOUNT,
       ) + 1;
-    const hoursToStarvation = stepsToStarvation * SATIETY_DECAY_INTERVAL_HOURS;
-    if (elapsedHours > hoursToStarvation) {
-      starvationHours = elapsedHours - hoursToStarvation;
-    }
+    healthFrom = anchorMs + stepsToStarvation * satietyStepMs;
   }
-
-  if (starvationHours > 0) {
+  if (nowMs >= healthFrom) {
     const healthSteps = Math.floor(
-      starvationHours / HEALTH_DECAY_INTERVAL_HOURS,
+      (nowMs - healthFrom) / (HEALTH_DECAY_INTERVAL_HOURS * HOUR_MS),
     );
     if (healthSteps > 0) {
-      const newHealth = Math.min(
+      updated.health = Math.min(
         100,
         Math.max(0, updated.health - healthSteps * HEALTH_DECAY_AMOUNT),
       );
-      if (newHealth !== updated.health) {
-        updated.health = newHealth;
-        changed = true;
-      }
+    }
+    const healthClock = new Date(
+      healthFrom + healthSteps * HEALTH_DECAY_INTERVAL_HOURS * HOUR_MS,
+    ).toISOString();
+    if (updated.healthUpdatedAt !== healthClock) {
+      updated.healthUpdatedAt = healthClock;
+      changed = true;
     }
   }
 
-  if (changed || elapsedHours >= SATIETY_DECAY_INTERVAL_HOURS) {
-    updated.stateUpdatedAt = now.toISOString();
+  if (
+    updated.satiety !== state.satiety ||
+    updated.happiness !== state.happiness ||
+    updated.health !== state.health
+  ) {
     changed = true;
   }
 
@@ -2023,6 +2053,8 @@ export class GamificationService {
       activePetData.level = newLevel;
       activePetData.lastFedAt = now.toISOString();
       activePetData.stateUpdatedAt = now.toISOString();
+      // Fed above the starvation line: the health clock stops.
+      activePetData.healthUpdatedAt = null;
       activePetData.dailyFeedDateKey = today;
       activePetData.dailyFeedCount = activePetData.dailyFeedCount + 1;
       activePetData.dailyRewardedFeedCount = isRewardedFeed
