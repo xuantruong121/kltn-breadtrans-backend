@@ -289,9 +289,19 @@ export function reconcilePetDecay(
 
 /** A pet gains a level every 1,000 EXP and never loses one. */
 export const PET_EXP_PER_LEVEL = 1000;
-/** Pet EXP for each rewarded practice, and the most it earns a day that way. */
-export const PET_STUDY_EXP_PER_PRACTICE = 10;
-export const PET_STUDY_EXP_DAILY_CAP = 50;
+/**
+ * Pet EXP (owner 2026-11-29: the pet levelled too slowly, and Flashcard and
+ * the Arena games gave it nothing). A rewarded practice (Nghe, Đọc, Viết,
+ * Nói) gives the first; an Arena game, a Hầm Bánh Mì run or a Word Blaster
+ * run that paid XP gives the second; a flashcard word known for the first
+ * time (and paid XP) gives the third. All of them share one daily cap, so a
+ * steady learner sees a level about every nine days. TOEIC exams earn no XP
+ * and so no pet EXP.
+ */
+export const PET_STUDY_EXP_PER_PRACTICE = 20;
+export const PET_ARENA_EXP = 10;
+export const PET_VOCAB_WORD_EXP = 2;
+export const PET_STUDY_EXP_DAILY_CAP = 100;
 
 export function petLevelAfterExp(
   currentLevel: number | null | undefined,
@@ -452,8 +462,10 @@ export class GamificationService {
       return amount;
     });
     // awardXp leaves this to the caller when it runs in a transaction.
-    if (xp > 0)
+    if (xp > 0) {
       this.eventEmitter.emit('gamification.xp_earned', { userId, points: xp });
+      await this.grantPetExp(userId, PET_ARENA_EXP);
+    }
     return xp;
   }
 
@@ -487,9 +499,25 @@ export class GamificationService {
       return amount;
     });
     // awardXp leaves this to the caller when it runs in a transaction.
-    if (xp > 0)
+    if (xp > 0) {
       this.eventEmitter.emit('gamification.xp_earned', { userId, points: xp });
+      await this.grantPetExp(userId, PET_VOCAB_WORD_EXP);
+    }
     return xp;
+  }
+
+  /**
+   * The pet EXP that goes with XP just paid. A failure here is logged and
+   * never undoes the XP the learner already earned.
+   */
+  private async grantPetExp(userId: number, amount: number): Promise<void> {
+    try {
+      await this.awardPetStudyExp(userId, { amount });
+    } catch (error) {
+      this.logger.warn(
+        `Pet EXP for user ${userId} was not granted: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   /**
@@ -1800,15 +1828,15 @@ export class GamificationService {
   }
 
   /**
-   * Pet EXP for a rewarded practice (owner decision 2026-11-04): +10 to the
-   * active pet, at most 50 a day, so a learner who studies steadily sees a
-   * level every two or three weeks. Feeding still gives its own +5. The day's
-   * count lives in the species entry of the roster; the level never drops.
-   * Returns the EXP granted (0 without a pet or past the daily cap).
+   * Pet EXP for study and play (owner decisions 2026-11-04 and 2026-11-29):
+   * `amount` (a practice's 20 unless the caller says otherwise) to the active
+   * pet, at most 100 a day across every source. Feeding still gives its own
+   * +5. The day's count lives in the species entry of the roster; the level
+   * never drops. Returns the EXP granted (0 without a pet or past the cap).
    */
   async awardPetStudyExp(
     userId: number,
-    options?: { tx?: Prisma.TransactionClient },
+    options?: { tx?: Prisma.TransactionClient; amount?: number },
   ): Promise<number> {
     const today = getTodayDateKey('Asia/Ho_Chi_Minh');
     const now = new Date();
@@ -1827,7 +1855,10 @@ export class GamificationService {
           ? Math.max(0, Math.floor(Number(state.dailyStudyExp) || 0))
           : 0;
       const granted = Math.min(
-        PET_STUDY_EXP_PER_PRACTICE,
+        Math.max(
+          0,
+          Math.floor(Number(options?.amount ?? PET_STUDY_EXP_PER_PRACTICE)),
+        ),
         PET_STUDY_EXP_DAILY_CAP - used,
       );
       if (granted <= 0) return { granted: 0, level: state.level };

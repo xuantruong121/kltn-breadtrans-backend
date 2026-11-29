@@ -1,6 +1,8 @@
 import { DAILY_QUEST_POOL, questsForDay } from './daily-quest-catalog';
 import {
   GamificationService,
+  PET_ARENA_EXP,
+  PET_VOCAB_WORD_EXP,
   getTodayDateKey,
   getPetSatietyState,
   reconcilePetDecay,
@@ -1540,33 +1542,33 @@ describe('awardPetStudyExp', () => {
     roster: { bready: { level: 1, exp: 0, ...entry } },
   });
 
-  it('gives the active pet 10 EXP for a practice', async () => {
+  it('gives the active pet 20 EXP for a practice', async () => {
     const { service, update } = serviceWith(pet({ exp: 120 }));
-    await expect(service.awardPetStudyExp(7)).resolves.toBe(10);
+    await expect(service.awardPetStudyExp(7)).resolves.toBe(20);
     const data = update.mock.calls[0][0].data;
-    expect(data.exp).toBe(130);
+    expect(data.exp).toBe(140);
     expect(data.roster.bready).toEqual(
       expect.objectContaining({
         dailyStudyExpDateKey: today,
-        dailyStudyExp: 10,
+        dailyStudyExp: 20,
       }),
     );
   });
 
-  it('stops at 50 EXP a day and starts again the next day', async () => {
+  it('stops at 100 EXP a day and starts again the next day', async () => {
     const capped = serviceWith(
-      pet({ dailyStudyExpDateKey: today, dailyStudyExp: 45 }),
+      pet({ dailyStudyExpDateKey: today, dailyStudyExp: 95 }),
     );
     await expect(capped.service.awardPetStudyExp(7)).resolves.toBe(5);
     const full = serviceWith(
-      pet({ dailyStudyExpDateKey: today, dailyStudyExp: 50 }),
+      pet({ dailyStudyExpDateKey: today, dailyStudyExp: 100 }),
     );
     await expect(full.service.awardPetStudyExp(7)).resolves.toBe(0);
     expect(full.update).not.toHaveBeenCalled();
     const nextDay = serviceWith(
-      pet({ dailyStudyExpDateKey: '2000-01-01', dailyStudyExp: 50 }),
+      pet({ dailyStudyExpDateKey: '2000-01-01', dailyStudyExp: 100 }),
     );
-    await expect(nextDay.service.awardPetStudyExp(7)).resolves.toBe(10);
+    await expect(nextDay.service.awardPetStudyExp(7)).resolves.toBe(20);
   });
 
   it('levels up at 1,000 EXP and never drops a level', async () => {
@@ -1602,6 +1604,111 @@ describe('awardPetStudyExp', () => {
     const { service, update } = serviceWith(null);
     await expect(service.awardPetStudyExp(7)).resolves.toBe(0);
     expect(update).not.toHaveBeenCalled();
+  });
+
+  it('grants custom amounts for Arena games and flashcards', async () => {
+    const arena = serviceWith(pet({ exp: 120 }));
+    await expect(
+      arena.service.awardPetStudyExp(7, { amount: PET_ARENA_EXP }),
+    ).resolves.toBe(10);
+    expect(arena.update.mock.calls[0][0].data.exp).toBe(130);
+    expect(arena.update.mock.calls[0][0].data.roster.bready.dailyStudyExp).toBe(
+      10,
+    );
+
+    const vocab = serviceWith(pet({ exp: 120 }));
+    await expect(
+      vocab.service.awardPetStudyExp(7, { amount: PET_VOCAB_WORD_EXP }),
+    ).resolves.toBe(2);
+  });
+
+  it('shares the 100-EXP daily cap across custom amounts', async () => {
+    const nearCap = serviceWith(
+      pet({ dailyStudyExpDateKey: today, dailyStudyExp: 98 }),
+    );
+    await expect(
+      nearCap.service.awardPetStudyExp(7, { amount: 10 }),
+    ).resolves.toBe(2);
+
+    const atCap = serviceWith(
+      pet({ dailyStudyExpDateKey: today, dailyStudyExp: 100 }),
+    );
+    await expect(
+      atCap.service.awardPetStudyExp(7, { amount: 10 }),
+    ).resolves.toBe(0);
+    expect(atCap.update).not.toHaveBeenCalled();
+  });
+
+  it('ignores non-positive amounts and floors fractional ones', async () => {
+    for (const amount of [0, -5]) {
+      const zero = serviceWith(pet({ exp: 120 }));
+      await expect(zero.service.awardPetStudyExp(7, { amount })).resolves.toBe(
+        0,
+      );
+      expect(zero.update).not.toHaveBeenCalled();
+    }
+
+    const floored = serviceWith(pet({ exp: 120 }));
+    await expect(
+      floored.service.awardPetStudyExp(7, { amount: 7.9 }),
+    ).resolves.toBe(7);
+  });
+});
+
+describe('pet EXP that goes with Arena and flashcard XP', () => {
+  const makeService = (todayPoints = 0) => {
+    const tx: any = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      pointHistory: {
+        aggregate: jest
+          .fn()
+          .mockResolvedValue({ _sum: { points: todayPoints } }),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+    };
+    const prisma: any = {
+      $transaction: jest.fn((cb: (arg: any) => any) => cb(tx)),
+    };
+    const eventEmitter = { emit: jest.fn() };
+    const service = new GamificationService(
+      prisma,
+      eventEmitter as any,
+      {} as any,
+    );
+    jest.spyOn(service, 'awardXp').mockResolvedValue({} as never);
+    const petSpy = jest.spyOn(service, 'awardPetStudyExp').mockResolvedValue(0);
+    return { service, eventEmitter, petSpy };
+  };
+
+  it('awards 10 pet EXP when an Arena game pays XP', async () => {
+    const { service, petSpy } = makeService();
+    await expect(service.awardArenaXp(7, 'ARENA_WIN', () => 30)).resolves.toBe(
+      30,
+    );
+    expect(petSpy).toHaveBeenCalledTimes(1);
+    expect(petSpy).toHaveBeenCalledWith(7, { amount: 10 });
+  });
+
+  it('awards no pet EXP when an Arena game pays 0 XP', async () => {
+    const { service, petSpy } = makeService();
+    await expect(service.awardArenaXp(7, 'ARENA_WIN', () => 0)).resolves.toBe(
+      0,
+    );
+    expect(petSpy).not.toHaveBeenCalled();
+  });
+
+  it('awards 2 pet EXP when flashcard vocabWordXp pays XP', async () => {
+    const { service, petSpy } = makeService(0);
+    await expect(service.awardVocabWordXp(7, 55)).resolves.toBe(2);
+    expect(petSpy).toHaveBeenCalledWith(7, { amount: 2 });
+  });
+
+  it('keeps the Arena XP when pet EXP throws', async () => {
+    const { service, petSpy } = makeService();
+    petSpy.mockRejectedValue(new Error('boom'));
+    await expect(service.awardArenaXp(7, 'ARENA_WIN', () => 30)).resolves.toBe(
+      30,
+    );
   });
 });
 
