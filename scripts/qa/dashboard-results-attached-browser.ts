@@ -122,20 +122,25 @@ async function main() {
     heroBox !== null && questsTop > heroBox.resultsTop + heroBox.resultsHeight,
     `quests=${questsTop} results=${heroBox?.resultsTop}+${heroBox?.resultsHeight}`,
   );
+  // Under 260 px with the plain totals row (232 px measured); the owner then asked for
+  // cards with an icon like the old design (2026-11-29), which cost 28 px: 260 measured.
   check(
-    'dashboard 1366: "Kết quả học tập" is compact (under 260 px)',
-    heroBox !== null && heroBox.resultsHeight < 260,
+    'dashboard 1366: "Kết quả học tập" stays compact (under 290 px)',
+    heroBox !== null && heroBox.resultsHeight < 290,
     `height=${heroBox?.resultsHeight}`,
   );
   check(
     'dashboard 1366: the old uppercase "KẾT QUẢ HỌC TẬP" label is gone',
     (await page.getByText('KẾT QUẢ HỌC TẬP', { exact: true }).count()) === 0,
   );
+  // The words total went on 2026-11-29: the Flashcard tile counts the same words.
+  const totalLabels = await page
+    .locator('section[aria-label="Kết quả học tập"] dl dt')
+    .allInnerTexts();
   check(
-    'dashboard 1366: the four totals are listed',
-    (await page
-      .locator('section[aria-label="Kết quả học tập"] dl > div')
-      .count()) === 4,
+    'dashboard 1366: three totals (time, questions, XP) and no words total',
+    totalLabels.join('|') === 'Thời gian học|Câu đã luyện|XP nhận được',
+    totalLabels.join('|'),
   );
   check(
     'dashboard 1366: the quests row to the pet is 16 px apart',
