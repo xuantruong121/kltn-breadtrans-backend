@@ -6,9 +6,10 @@
  * Ranking: four tabs (XP, Thời gian, Chuỗi, Giới thiệu); the time board lists
  * seconds as hours and minutes; the referral tab shows the invite link card to
  * a learner and not to a guest, and the card carries no gift icon.
- * Dashboard: the quests and the pet sit above "Kết quả học tập" and above the
- * learning-path "today" card; a learner who has not chosen a level still sees
- * that card first; nothing scrolls sideways.
+ * Dashboard: "Kết quả học tập" sits right under the greeting (owner 2026-11-29,
+ * second decision; see dashboard-results-attached-browser.ts for the spacing),
+ * then the quests and the pet, above the learning-path "today" card; a learner
+ * who has not chosen a level still sees that card first; nothing scrolls sideways.
  *
  * Usage: HARNESS_DB=<db> SHOTS=<dir> npx ts-node --transpile-only scripts/qa/ranking-time-dashboard-browser.ts
  */
@@ -140,14 +141,15 @@ async function main() {
     quests > 0 && results > 0 && hero >= 0,
     `${hero} / ${quests} / ${results}`,
   );
+  // Owner 2026-11-29 (later): "Kết quả học tập" sits under the greeting, in one card.
   check(
-    'dashboard: the quests sit above "Kết quả học tập"',
-    quests < results,
-    `${quests} < ${results}`,
+    'dashboard: "Kết quả học tập" sits under the greeting, above the quests',
+    hero < results && results < quests,
+    `${hero} < ${results} < ${quests}`,
   );
   check(
-    'dashboard: the quests start on the first screen (top under 900 px)',
-    quests < 900,
+    'dashboard: the quests start within the first two screens (top under 1100 px)',
+    quests < 1100,
     `top=${quests}`,
   );
   const petCard = await page.evaluate(() => {
@@ -184,9 +186,9 @@ async function main() {
     'section[aria-label="Kết quả học tập"]',
   );
   check(
-    'dashboard 390px: the quests sit above "Kết quả học tập"',
-    phoneQuests > 0 && phoneQuests < phoneResults,
-    `${phoneQuests} < ${phoneResults}`,
+    'dashboard 390px: "Kết quả học tập" sits above the quests',
+    phoneQuests > 0 && phoneResults > 0 && phoneResults < phoneQuests,
+    `${phoneResults} < ${phoneQuests}`,
   );
   check('dashboard 390px: no sideways scroll', await noSideScroll(phone.page));
   const levelChoice = await top(phone.page, '#level-choice-heading');
