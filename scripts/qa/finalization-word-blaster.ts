@@ -109,9 +109,32 @@ async function api() {
     start.status === 200 &&
       blocks.length === 20 &&
       blocks.every(
-        (b) => b.kind === 'en_to_vi' && /^[_ ]+$/.test(b.hint ?? ''),
+        (b) =>
+          b.kind === 'en_to_vi' &&
+          // The first letter of each word, then one "_" per remaining letter
+          // (owner 2026-11-29).
+          /^\p{L}_*(?: \p{L}_*)*$/u.test(b.hint ?? ''),
       ),
     String(start.status),
+  );
+  // The given letters are the answer's own first letters, word by word.
+  const planned0 = (await stored(start.data.sessionId as string)).blocks;
+  const plain = (c: string) =>
+    c.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
+  const firsts = (text: string) =>
+    text
+      .split(' ')
+      .filter(Boolean)
+      .map((w) => plain([...w][0] ?? ''))
+      .join('');
+  check(
+    'each hint gives the first letter of each word of its answer',
+    planned0.length === 20 &&
+      planned0.every((b) => b.hint && firsts(b.hint) === firsts(answerFor(b))),
+    planned0
+      .filter((b) => b.hint && firsts(b.hint) !== firsts(answerFor(b)))
+      .map((b) => `${b.hint} / ${answerFor(b)}`)
+      .join(' | '),
   );
   check(
     'the start reply holds no answer and no meaning',
@@ -578,10 +601,20 @@ async function browser(width: number, mode: 'copy' | 'vi_to_en' | 'en_to_vi') {
       : '';
     const want = st.blocks[0].hint?.replace(/ /g, '').length ?? -1;
     check(
-      `${tag}: blocks show one underscore per letter of the answer`,
-      hintOk && hintText === `${label} ${want} chữ cái`,
+      `${tag}: blocks show the first letter of each word and one underscore per other letter`,
+      hintOk &&
+        hintText.startsWith(`${label} ${want} chữ cái, `) &&
+        /bắt đầu bằng/.test(hintText),
       `${hintText} / want ${want}`,
     );
+    const givenCells = await hinted.locator('[data-letter]').allInnerTexts();
+    const givenFirst = [...(st.blocks[0].hint ?? '')][0] ?? '';
+    check(
+      `${tag}: the first cell already holds the given letter`,
+      givenCells.length === want && givenCells[0].trim() === givenFirst,
+      `${givenCells.join('')} / ${st.blocks[0].hint}`,
+    );
+    await page.screenshot({ path: `${SHOTS}/blaster-hint-${tag}.png` });
     const SHOTS_TO_TYPE = width >= 1280 ? 3 : 2;
     let auto = 0;
     for (const first of st.blocks.slice(0, SHOTS_TO_TYPE)) {
