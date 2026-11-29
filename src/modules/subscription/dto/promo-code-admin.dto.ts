@@ -73,10 +73,67 @@ export class CreatePromoCodeDto {
   note?: string;
 }
 
+/**
+ * Every field is optional and only the ones sent change. `validTo` and
+ * `maxRedemptions` accept null to clear them. `code` is not here on purpose:
+ * learners have typed and been sent it, so the whitelist drops it.
+ */
 export class UpdatePromoCodeDto {
-  @ApiProperty({ description: 'false stops the code at once' })
+  @ApiPropertyOptional({ description: 'false stops the code at once' })
+  @IsOptional()
   @IsBoolean()
-  active!: boolean;
+  active?: boolean;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 90,
+    description: 'Locked once the code is on a purchase',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(90)
+  percentOff?: number;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Empty = every paid plan. Locked once the code is on a purchase',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(2)
+  @IsIn(['PLUS', 'PRO'], { each: true })
+  planCodes?: string[];
+
+  @ApiPropertyOptional({
+    format: 'date-time',
+    nullable: true,
+    type: String,
+    description: 'null removes the expiry',
+  })
+  @IsOptional()
+  @IsDateString()
+  validTo?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: Number,
+    description:
+      'null removes the limit; not below uses spent plus payments waiting',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  maxRedemptions?: number | null;
+
+  @ApiPropertyOptional({ example: 'Khuyến mãi Tết', nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  note?: string | null;
 }
 
 export class PromoCodeAdminDto {
@@ -100,6 +157,12 @@ export class PromoCodeAdminDto {
   redemptions!: number;
   @ApiProperty({ description: 'Total discount given, VND' })
   discountGivenVnd!: number;
+  @ApiProperty({ description: 'Purchases holding the code, in every status' })
+  purchaseCount!: number;
+  @ApiProperty({
+    description: 'Purchases holding the code, waiting for payment',
+  })
+  openPurchaseCount!: number;
   @ApiProperty({ type: String, format: 'date-time' }) createdAt!: Date;
 }
 

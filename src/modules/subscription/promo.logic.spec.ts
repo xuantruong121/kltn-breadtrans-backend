@@ -2,9 +2,16 @@ import {
   evaluatePromo,
   frozenPriceHolds,
   normalizePromoCode,
+  promoDeleteRefusal,
   promoDiscountVnd,
+  promoEditRefusal,
+  promoExpiryRefusal,
+  promoHasBeenUsed,
+  promoMinMaxRedemptions,
   winbackCode,
   type PromoCodeRow,
+  type PromoTerms,
+  type PromoUsage,
 } from './promo.logic';
 
 const now = new Date('2026-11-04T10:00:00Z');
@@ -130,5 +137,313 @@ describe('codes', () => {
   it('makes readable win-back codes', () => {
     expect(winbackCode(() => 0)).toBe('QUAYLAI-AAAAAA');
     expect(winbackCode()).toMatch(/^QUAYLAI-[A-HJ-KM-NP-Z2-9]{6}$/);
+  });
+});
+
+describe('promoHasBeenUsed and promoMinMaxRedemptions', () => {
+  it('sums completed redemptions and open purchases for minimum maxRedemptions', () => {
+    expect(
+      promoMinMaxRedemptions({
+        purchases: 9,
+        redemptions: 3,
+        openPurchases: 2,
+      }),
+    ).toBe(5);
+  });
+
+  it('marks a code used only when purchases or redemptions are positive', () => {
+    expect(
+      promoHasBeenUsed({ purchases: 1, redemptions: 0, openPurchases: 0 }),
+    ).toBe(true);
+    expect(
+      promoHasBeenUsed({ purchases: 0, redemptions: 1, openPurchases: 0 }),
+    ).toBe(true);
+    expect(
+      promoHasBeenUsed({ purchases: 0, redemptions: 0, openPurchases: 2 }),
+    ).toBe(false);
+  });
+});
+
+describe('promoExpiryRefusal', () => {
+  it('refuses an expiry at or before now, and one not after validFrom', () => {
+    const past = promoExpiryRefusal({
+      validFrom: null,
+      validTo: new Date('2026-11-04T09:59:59Z'),
+      now,
+    });
+    expect(past?.kind).toBe('INVALID');
+    expect(past?.message).toContain('đã qua');
+
+    const start = new Date('2026-12-10T00:00:00Z');
+    for (const validTo of [start, new Date('2026-12-05T00:00:00Z')]) {
+      const refusal = promoExpiryRefusal({ validFrom: start, validTo, now });
+      expect(refusal?.kind).toBe('INVALID');
+      expect(refusal?.message).toContain('sau ngày bắt đầu');
+    }
+  });
+
+  it('accepts null or a future expiry after validFrom', () => {
+    expect(
+      promoExpiryRefusal({
+        validFrom: new Date('2026-11-01T00:00:00Z'),
+        validTo: null,
+        now,
+      }),
+    ).toBeNull();
+    expect(
+      promoExpiryRefusal({
+        validFrom: new Date('2026-12-01T00:00:00Z'),
+        validTo: new Date('2026-12-10T00:00:00Z'),
+        now,
+      }),
+    ).toBeNull();
+  });
+});
+
+describe('promoEditRefusal', () => {
+  const unused: PromoUsage = { purchases: 0, redemptions: 0, openPurchases: 0 };
+  const terms = (over: Partial<PromoTerms> = {}): PromoTerms => ({
+    percentOff: 20,
+    planCodes: ['PLUS', 'PRO'],
+    validFrom: null,
+    validTo: null,
+    maxRedemptions: null,
+    ...over,
+  });
+
+  it('allows changing any editable field on an unused ADMIN code', () => {
+    expect(
+      promoEditRefusal({
+        source: 'ADMIN',
+        usage: unused,
+        current: terms(),
+        now,
+        patch: {
+          percentOff: 30,
+          planCodes: ['PRO'],
+          validTo: new Date('2026-12-01T00:00:00Z'),
+          maxRedemptions: 10,
+          note: 'Tết',
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it('locks percent and plan set changes once any purchase exists, while keeping order-insensitive and note/expiry edits', () => {
+    const used: PromoUsage = { purchases: 1, redemptions: 0, openPurchases: 1 };
+    expect(
+      promoEditRefusal({
+        source: 'ADMIN',
+        usage: used,
+        current: terms(),
+        now,
+        patch: { percentOff: 25 },
+      })?.kind,
+    ).toBe('LOCKED');
+    expect(
+      promoEditRefusal({
+        source: 'ADMIN',
+        usage: used,
+        current: terms(),
+        now,
+        patch: { planCodes: ['PLUS'] },
+      })?.kind,
+    ).toBe('LOCKED');
+    expect(
+      promoEditRefusal({
+        source: 'ADMIN',
+        usage: used,
+        current: terms(),
+        now,
+        patch: { planCodes: ['PRO', 'PLUS'] },
+      }),
+    ).toBeNull();
+    expect(
+      promoEditRefusal({
+        source: 'ADMIN',
+        usage: used,
+        current: terms(),
+        now,
+        patch: { percentOff: 20 },
+      }),
+    ).toBeNull();
+    expect(
+      promoEditRefusal({
+        source: 'ADMIN',
+        usage: used,
+        current: terms(),
+        now,
+        patch: { note: 'Ghi chú mới' },
+      }),
+    ).toBeNull();
+    expect(
+      promoEditRefusal({
+        source: 'ADMIN',
+        usage: used,
+        current: terms(),
+        now,
+        patch: { validTo: new Date('2026-12-01T00:00:00Z') },
+      }),
+    ).toBeNull();
+  });
+
+  it('enforces minimum maxRedemptions from redemptions plus openPurchases', () => {
+    const usage: PromoUsage = {
+      purchases: 5,
+      redemptions: 3,
+      openPurchases: 2,
+    };
+    const tooLow = promoEditRefusal({
+      source: 'ADMIN',
+      usage,
+      current: terms(),
+      now,
+      patch: { maxRedemptions: 4 },
+    });
+    expect(tooLow?.kind).toBe('LOCKED');
+    expect(tooLow?.message).toContain('5');
+    expect(
+      promoEditRefusal({
+        source: 'ADMIN',
+        usage,
+        current: terms(),
+        now,
+        patch: { maxRedemptions: 5 },
+      }),
+    ).toBeNull();
+    expect(
+      promoEditRefusal({
+        source: 'ADMIN',
+        usage,
+        current: terms(),
+        now,
+        patch: { maxRedemptions: 6 },
+      }),
+    ).toBeNull();
+    expect(
+      promoEditRefusal({
+        source: 'ADMIN',
+        usage,
+        current: terms({ maxRedemptions: 10 }),
+        now,
+        patch: { maxRedemptions: null },
+      }),
+    ).toBeNull();
+  });
+
+  it('validates changed expiry dates while allowing unchanged past expiry or clearing it', () => {
+    const past = new Date('2026-10-01T00:00:00Z');
+    expect(
+      promoEditRefusal({
+        source: 'ADMIN',
+        usage: unused,
+        current: terms(),
+        now,
+        patch: { validTo: now },
+      })?.kind,
+    ).toBe('INVALID');
+    expect(
+      promoEditRefusal({
+        source: 'ADMIN',
+        usage: unused,
+        current: terms({ validTo: past }),
+        now,
+        patch: { validTo: new Date('2026-11-01T00:00:00Z') },
+      })?.kind,
+    ).toBe('INVALID');
+    expect(
+      promoEditRefusal({
+        source: 'ADMIN',
+        usage: unused,
+        current: terms({ validTo: past }),
+        now,
+        patch: { validTo: new Date(past.getTime()) },
+      }),
+    ).toBeNull();
+    expect(
+      promoEditRefusal({
+        source: 'ADMIN',
+        usage: unused,
+        current: terms({ validTo: past }),
+        now,
+        patch: { validTo: null },
+      }),
+    ).toBeNull();
+    expect(
+      promoEditRefusal({
+        source: 'ADMIN',
+        usage: unused,
+        current: terms({ validFrom: new Date('2026-12-10T00:00:00Z') }),
+        now,
+        patch: { validTo: new Date('2026-12-05T00:00:00Z') },
+      })?.kind,
+    ).toBe('INVALID');
+  });
+
+  it('lets WINBACK codes toggle active only and locks every other field', () => {
+    expect(
+      promoEditRefusal({
+        source: 'WINBACK',
+        usage: unused,
+        current: terms(),
+        now,
+        patch: { active: false },
+      }),
+    ).toBeNull();
+    expect(
+      promoEditRefusal({
+        source: 'WINBACK',
+        usage: unused,
+        current: terms(),
+        now,
+        patch: {},
+      }),
+    ).toBeNull();
+    for (const patch of [
+      { percentOff: 10 },
+      { note: 'x' },
+      { validTo: null },
+      { maxRedemptions: 5 },
+      { active: false, note: 'x' },
+    ]) {
+      expect(
+        promoEditRefusal({
+          source: 'WINBACK',
+          usage: unused,
+          current: terms(),
+          now,
+          patch,
+        })?.kind,
+      ).toBe('LOCKED');
+    }
+  });
+});
+
+describe('promoDeleteRefusal', () => {
+  it('allows deleting only unused ADMIN codes', () => {
+    expect(
+      promoDeleteRefusal({
+        source: 'ADMIN',
+        usage: { purchases: 0, redemptions: 0, openPurchases: 0 },
+      }),
+    ).toBeNull();
+    expect(
+      promoDeleteRefusal({
+        source: 'ADMIN',
+        usage: { purchases: 1, redemptions: 0, openPurchases: 0 },
+      })?.kind,
+    ).toBe('LOCKED');
+    expect(
+      promoDeleteRefusal({
+        source: 'ADMIN',
+        usage: { purchases: 0, redemptions: 1, openPurchases: 0 },
+      })?.kind,
+    ).toBe('LOCKED');
+    expect(
+      promoDeleteRefusal({
+        source: 'WINBACK',
+        usage: { purchases: 0, redemptions: 0, openPurchases: 0 },
+      })?.kind,
+    ).toBe('LOCKED');
   });
 });
