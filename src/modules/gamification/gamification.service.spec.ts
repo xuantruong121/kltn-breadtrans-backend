@@ -801,7 +801,7 @@ describe('GamificationService weekly cron hardening', () => {
 
   describe('pet domain logic & decay rules', () => {
     it('defines named domain decay constants', () => {
-      expect(SATIETY_DECAY_INTERVAL_HOURS).toBe(4);
+      expect(SATIETY_DECAY_INTERVAL_HOURS).toBe(2);
       expect(SATIETY_DECAY_AMOUNT).toBe(8);
       expect(HAPPINESS_DECAY_INTERVAL_HOURS).toBe(24);
       expect(HAPPINESS_DECAY_AMOUNT).toBe(5);
@@ -833,23 +833,23 @@ describe('GamificationService weekly cron hardening', () => {
         stateUpdatedAt: past.toISOString(),
       });
 
-      // Call 1: 5 hours elapsed -> 1 interval (4h) -> satiety -8 -> 92
+      // Call 1: 5 hours elapsed -> 2 whole intervals (2h each) -> satiety -16 -> 84; clock advances by 4h
       const firstRun = reconcilePetDecay(state, now);
       expect(firstRun.changed).toBe(true);
-      expect(firstRun.state.satiety).toBe(92);
-      expect(firstRun.state.stateUpdatedAt).toBe(now.toISOString());
+      expect(firstRun.state.satiety).toBe(84);
+      expect(firstRun.state.stateUpdatedAt).toBe('2026-09-18T09:00:00.000Z');
 
-      // Call 2 (immediate repeated call with same now timestamp): 0 elapsed -> NO additional decay
+      // Call 2 (immediate repeated call with same now timestamp): 1h left (< 2h) -> NO additional decay
       const secondRun = reconcilePetDecay(firstRun.state, now);
       expect(secondRun.changed).toBe(false);
-      expect(secondRun.state.satiety).toBe(92);
-      expect(secondRun.state.stateUpdatedAt).toBe(now.toISOString());
+      expect(secondRun.state.satiety).toBe(84);
+      expect(secondRun.state.stateUpdatedAt).toBe('2026-09-18T09:00:00.000Z');
     });
 
     it('health does not decay merely from normal time, but decreases only during prolonged starvation (satiety < 20)', () => {
       const now = new Date('2026-09-18T12:00:00.000Z');
       // Case A: Satiety is 100, 20 hours passed.
-      // Satiety decays: floor(20/4) * 8 = 40 -> 60 (>= 20, never reached starvation).
+      // Satiety decays: floor(20/2) * 8 = 80 -> 20 (>= 20, never reached starvation).
       const wellFedState = normalizeSpeciesPetState({
         level: 1,
         exp: 0,
@@ -861,7 +861,7 @@ describe('GamificationService weekly cron hardening', () => {
         ).toISOString(),
       });
       const wellFedResult = reconcilePetDecay(wellFedState, now);
-      expect(wellFedResult.state.satiety).toBe(60);
+      expect(wellFedResult.state.satiety).toBe(20);
       expect(wellFedResult.state.health).toBe(100); // Health MUST NOT decay!
 
       // Case B: Pet is already starving (satiety = 10 < 20). 12 hours pass.
@@ -878,7 +878,43 @@ describe('GamificationService weekly cron hardening', () => {
       });
       const starvingResult = reconcilePetDecay(starvingState, now);
       expect(starvingResult.state.health).toBe(80); // 90 - 10 = 80
-      expect(starvingResult.state.satiety).toBe(0); // 10 - floor(12/4)*8 = 0
+      expect(starvingResult.state.satiety).toBe(0); // 10 - floor(12/2)*8 = 0
+
+      // Case C: Satiety 100, 24 hours passed -> drops below 20 at hour 22 (11*2h); only 2h starving (< 6h).
+      const anchor24 = new Date(now.getTime() - 24 * 3600 * 1000);
+      const justStarvedState = normalizeSpeciesPetState({
+        level: 1,
+        exp: 0,
+        health: 100,
+        happiness: 100,
+        satiety: 100,
+        stateUpdatedAt: anchor24.toISOString(),
+      });
+      const justStarvedResult = reconcilePetDecay(justStarvedState, now);
+      expect(justStarvedResult.state.satiety).toBe(4); // 100 - 12*8 = 4
+      expect(justStarvedResult.state.health).toBe(100);
+      expect(justStarvedResult.state.healthUpdatedAt).toBe(
+        new Date(anchor24.getTime() + 22 * 3600 * 1000).toISOString(),
+      );
+
+      // Case D: Satiety 100, 30 hours passed -> starving from hour 22 to hour 30 (8h = 1 health step).
+      const anchor30 = new Date(now.getTime() - 30 * 3600 * 1000);
+      const prolongedStarvedState = normalizeSpeciesPetState({
+        level: 1,
+        exp: 0,
+        health: 100,
+        happiness: 100,
+        satiety: 100,
+        stateUpdatedAt: anchor30.toISOString(),
+      });
+      const prolongedStarvedResult = reconcilePetDecay(
+        prolongedStarvedState,
+        now,
+      );
+      expect(prolongedStarvedResult.state.health).toBe(95);
+      expect(prolongedStarvedResult.state.healthUpdatedAt).toBe(
+        new Date(anchor30.getTime() + 28 * 3600 * 1000).toISOString(),
+      );
     });
 
     it('happiness decay is independent from feeding timestamp (5 points per 24 hours)', () => {
@@ -896,6 +932,118 @@ describe('GamificationService weekly cron hardening', () => {
       });
       const result = reconcilePetDecay(state, now);
       expect(result.state.happiness).toBe(90); // 95 - 5 = 90
+    });
+
+    it('a partial step is never lost: opening the pet every 3 hours decays like opening it once at 6', () => {
+      const t0 = new Date('2026-09-18T12:00:00.000Z');
+      const initial = normalizeSpeciesPetState({
+        level: 1,
+        exp: 0,
+        health: 100,
+        happiness: 100,
+        satiety: 100,
+        stateUpdatedAt: t0.toISOString(),
+      });
+
+      const at3h = reconcilePetDecay(
+        initial,
+        new Date(t0.getTime() + 3 * 3600 * 1000),
+      );
+      const at6h = reconcilePetDecay(
+        at3h.state,
+        new Date(t0.getTime() + 6 * 3600 * 1000),
+      );
+      const onceAt6h = reconcilePetDecay(
+        initial,
+        new Date(t0.getTime() + 6 * 3600 * 1000),
+      );
+
+      expect(at6h.state.satiety).toBe(76);
+      expect(at6h.state).toEqual(onceAt6h.state);
+    });
+
+    it('a starving pet opened every 3 hours still loses health every 6 hours', () => {
+      const t0 = new Date('2026-09-18T12:00:00.000Z');
+      const initial = normalizeSpeciesPetState({
+        level: 1,
+        exp: 0,
+        health: 100,
+        happiness: 100,
+        satiety: 10,
+        stateUpdatedAt: t0.toISOString(),
+      });
+
+      let current = reconcilePetDecay(
+        initial,
+        new Date(t0.getTime() + 3 * 3600 * 1000),
+      ).state;
+      current = reconcilePetDecay(
+        current,
+        new Date(t0.getTime() + 6 * 3600 * 1000),
+      ).state;
+      expect(current.health).toBe(95);
+
+      current = reconcilePetDecay(
+        current,
+        new Date(t0.getTime() + 9 * 3600 * 1000),
+      ).state;
+      current = reconcilePetDecay(
+        current,
+        new Date(t0.getTime() + 12 * 3600 * 1000),
+      ).state;
+
+      const onceAt12h = reconcilePetDecay(
+        initial,
+        new Date(t0.getTime() + 12 * 3600 * 1000),
+      );
+      expect(current.health).toBe(90);
+      expect(current).toEqual(onceAt12h.state);
+    });
+
+    it('happiness decays once a day even when the pet is opened more often', () => {
+      const t0 = new Date('2026-09-18T12:00:00.000Z');
+      let state = normalizeSpeciesPetState({
+        level: 1,
+        exp: 0,
+        health: 100,
+        happiness: 100,
+        satiety: 100,
+        stateUpdatedAt: t0.toISOString(),
+      });
+
+      for (const hours of [6, 12, 18, 24]) {
+        state = reconcilePetDecay(
+          state,
+          new Date(t0.getTime() + hours * 3600 * 1000),
+        ).state;
+      }
+
+      expect(state.happiness).toBe(95);
+    });
+
+    it('data from before the new clocks still decays correctly', () => {
+      const now = new Date('2026-09-18T12:00:00.000Z');
+      const state = normalizeSpeciesPetState({
+        level: 1,
+        exp: 0,
+        health: 90,
+        happiness: 95,
+        satiety: 10,
+        stateUpdatedAt: new Date(
+          now.getTime() - 26 * 3600 * 1000,
+        ).toISOString(),
+      });
+      expect(state.happinessUpdatedAt).toBeUndefined();
+      expect(state.healthUpdatedAt).toBeUndefined();
+
+      const result = reconcilePetDecay(state, now);
+      expect(result.state.satiety).toBe(0);
+      expect(result.state.health).toBe(70); // 90 - floor(26/6)*5 = 70
+      expect(result.state.happiness).toBe(90); // 95 - floor(26/24)*5 = 90
+      expect(typeof result.state.happinessUpdatedAt).toBe('string');
+      expect(typeof result.state.healthUpdatedAt).toBe('string');
+      expect(result.state.happinessUpdatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+      expect(result.state.healthUpdatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     });
 
     it('daily counters reset only when date changes, without resetting pet stats', () => {
@@ -927,7 +1075,7 @@ describe('GamificationService weekly cron hardening', () => {
   describe('feedPet atomic transaction', () => {
     it('uses satiety, escalates feed cost (10 -> 20 -> 30), and clamps increments', async () => {
       const now = new Date();
-      const pastTime = new Date(now.getTime() - 2 * 60 * 60 * 1000); // 2 hours ago
+      const pastTime = new Date(now.getTime() - 1 * 60 * 60 * 1000); // 1 hour ago (< 2h step)
       const tx: any = {
         $executeRaw: jest.fn().mockResolvedValue(1),
         userPet: {
@@ -1004,6 +1152,9 @@ describe('GamificationService weekly cron hardening', () => {
       expect(pet.exp).toBe(105);
       expect(pet.dailyFeedCount).toBe(1);
       expect(pet.dailyRewardedFeedCount).toBe(1);
+      expect(
+        tx.userPet.update.mock.calls[0][0].data.roster.mimi.healthUpdatedAt,
+      ).toBeNull();
       // No level crossed, so no line in Thông báo.
       expect(tx.notification.create).not.toHaveBeenCalled();
     });
