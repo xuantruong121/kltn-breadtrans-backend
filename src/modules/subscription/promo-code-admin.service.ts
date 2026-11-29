@@ -4,24 +4,77 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, PromoCodeSource } from '@prisma/client';
+import { PlanPurchaseStatus, Prisma, PromoCodeSource } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CreatePromoCodeDto,
   PromoCodeAdminDto,
+  UpdatePromoCodeDto,
 } from './dto/promo-code-admin.dto';
-import { normalizePromoCode } from './promo.logic';
+import {
+  PROMO_DELETE_USED_MESSAGE,
+  normalizePromoCode,
+  promoDeleteRefusal,
+  promoEditRefusal,
+  promoExpiryRefusal,
+  type PromoAdminRefusal,
+  type PromoEditPatch,
+  type PromoUsage,
+} from './promo.logic';
 
 const withUsage = {
   user: { select: { email: true } },
   redemptions: { select: { discountVnd: true } },
+  // Purchases waiting for payment are few and hold a use; the rest are only
+  // counted.
+  purchases: {
+    where: { status: PlanPurchaseStatus.PENDING_PAYMENT },
+    select: { id: true },
+  },
+  _count: { select: { purchases: true } },
 } as const;
 
 type PromoWithUsage = Prisma.PromoCodeGetPayload<{
   include: typeof withUsage;
 }>;
 
-/** Admin side of promo codes: create, list with usage, switch off. */
+function usageOf(row: PromoWithUsage): PromoUsage {
+  return {
+    purchases: row._count.purchases,
+    redemptions: row.redemptions.length,
+    openPurchases: row.purchases.length,
+  };
+}
+
+function refuse(refusal: PromoAdminRefusal): never {
+  if (refusal.kind === 'INVALID')
+    throw new BadRequestException(refusal.message);
+  throw new ConflictException(refusal.message);
+}
+
+function toPatch(dto: UpdatePromoCodeDto): PromoEditPatch {
+  return {
+    active: dto.active,
+    percentOff: dto.percentOff,
+    planCodes:
+      dto.planCodes === undefined ? undefined : [...new Set(dto.planCodes)],
+    validTo:
+      dto.validTo === undefined
+        ? undefined
+        : dto.validTo === null
+          ? null
+          : new Date(dto.validTo),
+    maxRedemptions: dto.maxRedemptions,
+    note:
+      dto.note === undefined
+        ? undefined
+        : dto.note === null
+          ? null
+          : dto.note.trim() || null,
+  };
+}
+
+/** Admin side of promo codes: create, list with usage, edit, delete. */
 @Injectable()
 export class PromoCodeAdminService {
   constructor(private readonly prisma: PrismaService) {}
@@ -33,16 +86,12 @@ export class PromoCodeAdminService {
     const code = normalizePromoCode(dto.code);
     const validFrom = dto.validFrom ? new Date(dto.validFrom) : null;
     const validTo = dto.validTo ? new Date(dto.validTo) : null;
-    if (validTo && validTo.getTime() <= Date.now()) {
-      throw new BadRequestException(
-        'Ngày hết hạn đã qua: mã sẽ không dùng được. Chọn hôm nay hoặc một ngày sau.',
-      );
-    }
-    if (validFrom && validTo && validTo <= validFrom) {
-      throw new BadRequestException(
-        'Ngày hết hạn phải sau ngày bắt đầu của mã.',
-      );
-    }
+    const refusal = promoExpiryRefusal({
+      validFrom,
+      validTo,
+      now: new Date(),
+    });
+    if (refusal) refuse(refusal);
     try {
       const row = await this.prisma.promoCode.create({
         data: {
@@ -81,15 +130,88 @@ export class PromoCodeAdminService {
     return rows.map((row) => this.toDto(row));
   }
 
-  async setActive(id: number, active: boolean): Promise<PromoCodeAdminDto> {
-    const exists = await this.prisma.promoCode.findUnique({ where: { id } });
-    if (!exists) throw new NotFoundException('Không tìm thấy mã giảm giá.');
-    const row = await this.prisma.promoCode.update({
-      where: { id },
-      data: { active },
-      include: withUsage,
+  /**
+   * Changes the fields sent. The counts and the write share one transaction
+   * under the same per-code lock `priceFor` takes, so a learner cannot open a
+   * purchase between the check and the save.
+   */
+  async update(
+    id: number,
+    dto: UpdatePromoCodeDto,
+  ): Promise<PromoCodeAdminDto> {
+    const patch = toPatch(dto);
+    return this.prisma.$transaction(async (tx) => {
+      await this.lock(tx, id);
+      const row = await tx.promoCode.findUnique({
+        where: { id },
+        include: withUsage,
+      });
+      if (!row) throw new NotFoundException('Không tìm thấy mã giảm giá.');
+      const refusal = promoEditRefusal({
+        source: row.source,
+        patch,
+        usage: usageOf(row),
+        current: row,
+        now: new Date(),
+      });
+      if (refusal) refuse(refusal);
+
+      const data: Prisma.PromoCodeUpdateInput = {};
+      if (patch.active !== undefined) data.active = patch.active;
+      if (patch.percentOff !== undefined) data.percentOff = patch.percentOff;
+      if (patch.planCodes !== undefined) data.planCodes = patch.planCodes;
+      if (patch.validTo !== undefined) data.validTo = patch.validTo;
+      if (patch.maxRedemptions !== undefined) {
+        data.maxRedemptions = patch.maxRedemptions;
+      }
+      if (patch.note !== undefined) data.note = patch.note;
+      if (Object.keys(data).length === 0) return this.toDto(row);
+
+      const saved = await tx.promoCode.update({
+        where: { id },
+        data,
+        include: withUsage,
+      });
+      return this.toDto(saved);
     });
-    return this.toDto(row);
+  }
+
+  /**
+   * Hard delete, for a code nobody has used. A code on any purchase stays:
+   * the refusal says so, and the foreign keys (onDelete: Restrict) are the
+   * last net.
+   */
+  async remove(id: number): Promise<{ id: number }> {
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await this.lock(tx, id);
+        const row = await tx.promoCode.findUnique({
+          where: { id },
+          include: withUsage,
+        });
+        if (!row) throw new NotFoundException('Không tìm thấy mã giảm giá.');
+        const refusal = promoDeleteRefusal({
+          source: row.source,
+          usage: usageOf(row),
+        });
+        if (refusal) refuse(refusal);
+        await tx.promoCode.delete({ where: { id } });
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2003'
+      ) {
+        throw new ConflictException(PROMO_DELETE_USED_MESSAGE);
+      }
+      throw error;
+    }
+    return { id };
+  }
+
+  private async lock(tx: Prisma.TransactionClient, id: number) {
+    const lockKey = `promo:${id}`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
   }
 
   private toDto(row: PromoWithUsage): PromoCodeAdminDto {
@@ -111,6 +233,8 @@ export class PromoCodeAdminService {
         (sum, r) => sum + r.discountVnd,
         0,
       ),
+      purchaseCount: row._count.purchases,
+      openPurchaseCount: row.purchases.length,
       createdAt: row.createdAt,
     };
   }

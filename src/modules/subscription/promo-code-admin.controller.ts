@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpStatus,
   Param,
@@ -58,13 +59,39 @@ export class PromoCodeAdminController {
   }
 
   @Patch(':id')
-  @ApiOperation({ summary: 'Switch a promo code on or off' })
+  @ApiOperation({
+    summary:
+      'Edit a promo code or switch it on or off; only the fields sent change',
+  })
   @ApiResponse({ status: HttpStatus.OK, type: PromoCodeAdminDto })
+  @ApiResponse({
+    status: HttpStatus.BAD_REQUEST,
+    description: 'Expiry in the past or before the start',
+  })
   @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'Unknown code' })
-  setActive(
+  @ApiResponse({
+    status: HttpStatus.CONFLICT,
+    description:
+      'Locked: discount or plans of a used code, a limit below what is spent, or a win-back code',
+  })
+  update(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdatePromoCodeDto,
   ): Promise<PromoCodeAdminDto> {
-    return this.promoCodes.setActive(id, dto.active);
+    return this.promoCodes.update(id, dto);
+  }
+
+  @Delete(':id')
+  @ApiOperation({
+    summary: 'Delete a promo code nobody has used; a used one is switched off',
+  })
+  @ApiResponse({ status: HttpStatus.OK, description: 'Deleted: { id }' })
+  @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'Unknown code' })
+  @ApiResponse({
+    status: HttpStatus.CONFLICT,
+    description: 'The code is on a purchase, or is a win-back code',
+  })
+  remove(@Param('id', ParseIntPipe) id: number): Promise<{ id: number }> {
+    return this.promoCodes.remove(id);
   }
 }
