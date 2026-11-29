@@ -13,12 +13,12 @@ export class RankingController {
   @Get()
   @ApiOperation({
     summary:
-      'Bảng xếp hạng theo XP (hôm nay, tuần, tháng, tất cả), chuỗi ngày học hoặc số bạn giới thiệu',
+      'Bảng xếp hạng theo XP hoặc thời gian học (hôm nay, tuần, tháng, tất cả), chuỗi ngày học hoặc số bạn giới thiệu',
   })
   @ApiQuery({
     name: 'metric',
     required: false,
-    enum: ['xp', 'streak', 'referral'],
+    enum: ['xp', 'time', 'streak', 'referral'],
   })
   @ApiQuery({
     name: 'period',

@@ -86,9 +86,11 @@ export type BlasterBlock = {
   /** Horizontal position, 0 (left) to 1 (right). */
   lane: number;
   /**
-   * One "_" per letter of the answer to type, spaces kept: the meaning for
-   * en_to_vi ("đàm phán" → "___ ____"), the English word for vi_to_en
-   * ("negotiate" → "_________"). Null when the word is on the block.
+   * The first letter of each word of the answer to type, then one "_" per
+   * letter, spaces kept: the meaning for en_to_vi ("đàm phán" → "đ__ p___"),
+   * the English word for vi_to_en ("negotiate" → "n________"). Games stored
+   * before 2026-11-29 hold the old all-"_" form. Null when the word is on the
+   * block.
    */
   hint: string | null;
   word: { id: number; displayWord: string; meaningVi: string };
@@ -147,6 +149,27 @@ export function letterHint(sense: string): string {
   return [...sense.normalize('NFC')]
     .map((c) => (c === ' ' ? ' ' : '_'))
     .join('');
+}
+
+/**
+ * The hint the two meaning modes show (owner 2026-11-29): the first letter of
+ * each word, then one "_" per remaining letter, spaces kept: "đàm phán" →
+ * "đ__ p___", "negotiate" → "n________". Lower case, and the Vietnamese mark
+ * of the first letter stays ("đ", "ý").
+ */
+export function firstLetterHint(sense: string): string {
+  return sense
+    .normalize('NFC')
+    .split(' ')
+    .map((word) => {
+      const chars = [...word];
+      if (chars.length === 0) return '';
+      return [
+        chars[0].toLocaleLowerCase('vi-VN'),
+        ...chars.slice(1).map(() => '_'),
+      ].join('');
+    })
+    .join(' ');
 }
 
 /** Lower case, no Vietnamese tone marks, single spaces: "Đàm  Phán" → "dam phan". */
@@ -327,11 +350,12 @@ export function buildBlasterRound(
       ];
     }
     let hint: string | null = null;
-    // Owner 2026-11-08: both meaning modes hint the letters of the answer.
-    if (kind === 'vi_to_en') hint = letterHint(display);
+    // Owner 2026-11-08: both meaning modes hint the letters of the answer;
+    // 2026-11-29: and the first letter of each word.
+    if (kind === 'vi_to_en') hint = firstLetterHint(display);
     if (kind === 'en_to_vi') {
       answers = acceptedMeanings(word.meaningVi);
-      hint = letterHint(mainSense(word.meaningVi));
+      hint = firstLetterHint(mainSense(word.meaningVi));
     }
 
     const { gapMs, speed } = blasterTiming(i, count);

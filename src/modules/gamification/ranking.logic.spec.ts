@@ -1,8 +1,10 @@
 import {
+  RANKING_METRICS,
   activityText,
+  bestStreak,
   leagueStanding,
-  maskName,
   periodStart,
+  rankingDisplayName,
   streakMilestone,
   weeklyNextTier,
   xpLevel,
@@ -21,13 +23,19 @@ describe('xpLevel', () => {
   });
 });
 
-describe('maskName', () => {
-  it('keeps the first word and the initial of the last', () => {
-    expect(maskName('Nguyễn Văn An')).toBe('Nguyễn A.');
-    expect(maskName('  Trần   bình ')).toBe('Trần B.');
-    expect(maskName('Tín')).toBe('Tín');
-    expect(maskName('')).toBe('Học viên');
-    expect(maskName(null)).toBe('Học viên');
+describe('rankingDisplayName', () => {
+  it('keeps full names trimmed at the ends and falls back to Học viên #id', () => {
+    expect(rankingDisplayName('Nguyễn Văn An', 1)).toBe('Nguyễn Văn An');
+    expect(rankingDisplayName('Học viên BreadTrans 3', 3)).toBe(
+      'Học viên BreadTrans 3',
+    );
+    expect(rankingDisplayName('  Trường   Nguyễn  ', 9)).toBe(
+      'Trường   Nguyễn',
+    );
+    expect(rankingDisplayName('', 12)).toBe('Học viên #12');
+    expect(rankingDisplayName('   ', 12)).toBe('Học viên #12');
+    expect(rankingDisplayName(null, 12)).toBe('Học viên #12');
+    expect(rankingDisplayName(undefined, 12)).toBe('Học viên #12');
   });
 });
 
@@ -216,5 +224,23 @@ describe('leagueStanding with no XP this week', () => {
     });
     expect(s.inDemotionZone).toBe(false);
     expect(s.xpToLeaveDemotion).toBeNull();
+  });
+});
+
+describe('RANKING_METRICS', () => {
+  it('lists the supported metrics in order', () => {
+    expect(RANKING_METRICS).toEqual(['xp', 'time', 'streak', 'referral']);
+  });
+});
+
+describe('bestStreak', () => {
+  it('never loses an earlier record and floors decimal values', () => {
+    expect(bestStreak(8, 1)).toBe(8);
+    expect(bestStreak(3, 4)).toBe(4);
+    expect(bestStreak(0, 1)).toBe(1);
+    expect(bestStreak(null, 2)).toBe(2);
+    expect(bestStreak(undefined, 1)).toBe(1);
+    expect(bestStreak(5, 5)).toBe(5);
+    expect(bestStreak(2, 3.9)).toBe(3);
   });
 });

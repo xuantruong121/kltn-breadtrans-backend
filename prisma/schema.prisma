@@ -304,6 +304,7 @@ model UserStats {
 
   totalBanhRan     Int       @default(0)
   streakCount      Int       @default(0)
+  longestStreak    Int       @default(0)
   lastStreakUpdate DateTime?
   streakFreezes    Int       @default(0)
   countHeart       Int       @default(0)
@@ -325,6 +326,7 @@ model UserStats {
   writing                   Json? // Array of WritingItem
 
   @@index([streakCount])
+  @@index([longestStreak])
 }
 
 model Plan {

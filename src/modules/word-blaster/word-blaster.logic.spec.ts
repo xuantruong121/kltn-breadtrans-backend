@@ -10,6 +10,7 @@ import {
   blasterTiming,
   pairsWithPrevious,
   pullForward,
+  firstLetterHint,
   letterHint,
   mainSense,
   blasterPayout,
@@ -109,6 +110,45 @@ describe('mainSense and letterHint', () => {
   });
 });
 
+describe('firstLetterHint', () => {
+  it('keeps the lowercased first letter of each word (with marks) and turns the rest into underscores', () => {
+    expect(firstLetterHint('đàm phán')).toBe('đ__ p___');
+    expect(firstLetterHint('ý kiến')).toBe('ý k___');
+    expect(firstLetterHint('negotiate')).toBe('n________');
+    expect(firstLetterHint('credit card')).toBe('c_____ c___');
+    expect(firstLetterHint('Đàm Phán')).toBe('đ__ p___');
+    expect(firstLetterHint('Monday')).toBe('m_____');
+    expect(firstLetterHint('a')).toBe('a');
+  });
+
+  it('has the exact same length as letterHint, differing only at word starts, and keeps consecutive spaces', () => {
+    for (const s of [
+      'đàm phán',
+      'negotiate',
+      'credit card',
+      'ý kiến',
+      'sự gia hạn',
+    ]) {
+      const first = firstLetterHint(s);
+      const plain = letterHint(s);
+      expect(first).toHaveLength(plain.length);
+      const firstChars = [...first];
+      const plainChars = [...plain];
+      expect(firstChars).toHaveLength(plainChars.length);
+      for (let i = 0; i < plainChars.length; i += 1) {
+        const isWordStart = i === 0 || plainChars[i - 1] === ' ';
+        if (!isWordStart || plainChars[i] === ' ') {
+          expect(firstChars[i]).toBe(plainChars[i]);
+        } else {
+          expect(plainChars[i]).toBe('_');
+          expect(firstChars[i]).not.toBe('_');
+        }
+      }
+    }
+    expect(firstLetterHint('a  b')).toBe('a  b');
+  });
+});
+
 describe('buildBlasterRound', () => {
   const cases = BLASTER_MODES.flatMap((mode) =>
     Array.from({ length: 10 }, (_, i) => [mode, i + 1] as const),
@@ -124,9 +164,9 @@ describe('buildBlasterRound', () => {
       expect(blocks[0].spawnAtMs).toBe(FIRST_SPAWN_MS);
       for (const [i, b] of blocks.entries()) {
         if (b.kind === 'en_to_vi')
-          expect(b.hint).toBe(letterHint(mainSense(b.word.meaningVi)));
+          expect(b.hint).toBe(firstLetterHint(mainSense(b.word.meaningVi)));
         else if (b.kind === 'vi_to_en')
-          expect(b.hint).toBe(letterHint(b.word.displayWord));
+          expect(b.hint).toBe(firstLetterHint(b.word.displayWord));
         else expect(b.hint).toBeNull();
         if (i > 0) expect(b.spawnAtMs).toBeGreaterThan(blocks[i - 1].spawnAtMs);
         if (b.kind === 'copy' || b.kind === 'missing' || b.kind === 'vi_to_en')

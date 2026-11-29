@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma, ReferralStatus, Role } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TtlMemo } from '../../common/utils/ttl-memo';
+import { getBusinessDayKey } from '../../common/time/business-time.util';
 import {
   RANKING_METRICS,
   RANKING_PERIODS,
@@ -9,8 +10,8 @@ import {
   activityText,
   leagueStanding,
   DUNGEON_FEED_FLOOR,
-  maskName,
   periodStart,
+  rankingDisplayName,
   xpLevel,
   type FeedSource,
   type RankingMetric,
@@ -60,8 +61,8 @@ const STUDY_TYPES = [
 /**
  * The ranking page (owner 2026-11-08): XP by day, week, month or all time,
  * the current streak, and referrals; the learner's own place and weekly
- * league standing; a hall of fame; and a feed of recent learning with masked
- * names. Learners only (role STUDENT).
+ * league standing; a hall of fame; and a feed of recent learning under the
+ * same display names as the board. Learners only (role STUDENT).
  */
 /** How long a computed standing is reused (see standings()). */
 export const RANKING_CACHE_MS = 60_000;
@@ -141,6 +142,18 @@ export class RankingService {
         level: mine?.level ?? 1,
         tier: mine?.tier ?? 'Đồng',
         league: await this.league(currentUserId),
+        // On the streak board a learner also sees their own record.
+        ...(metric === 'streak'
+          ? {
+              record:
+                (
+                  await this.prisma.userStats.findUnique({
+                    where: { userId: currentUserId },
+                    select: { longestStreak: true },
+                  })
+                )?.longestStreak ?? 0,
+            }
+          : {}),
       };
     }
     return {
@@ -152,12 +165,27 @@ export class RankingService {
     };
   }
 
+  /** The student with the longest streak ever (UserStats.longestStreak). */
+  private async bestStreakHolder(): Promise<
+    { userId: number; value: number } | undefined
+  > {
+    const row = await this.prisma.userStats.findFirst({
+      where: { longestStreak: { gt: 0 }, user: { role: Role.STUDENT } },
+      orderBy: [{ longestStreak: 'desc' }, { userId: 'asc' }],
+      select: { userId: true, longestStreak: true },
+    });
+    return row ? { userId: row.userId, value: row.longestStreak } : undefined;
+  }
+
   async getHallOfFame() {
     const [xp] = await this.top('xp', 'all', null, 1);
-    const [streak] = await this.top('streak', 'all', null, 1);
+    // The hall keeps the record, not the streak running today.
+    const streak = await this.bestStreakHolder();
     const [referral] = await this.top('referral', 'all', null, 1);
     const people = await this.people(
-      [xp, streak, referral].filter(Boolean).map((r) => r.userId),
+      [xp, streak, referral]
+        .filter((r): r is { userId: number; value: number } => Boolean(r))
+        .map((r) => r.userId),
     );
     const pick = (row?: { userId: number; value: number }): HallOfFameEntry => {
       const p = row && people.get(row.userId);
@@ -179,6 +207,7 @@ export class RankingService {
     const student = { role: Role.STUDENT };
     const userSelect = {
       select: {
+        id: true,
         role: true,
         profile: { select: { fullName: true, avatar: true } },
       },
@@ -246,20 +275,23 @@ export class RankingService {
       id: string;
       at: Date;
       source: FeedSource;
+      userId: number;
       profile: { fullName: string | null; avatar: string | null } | null;
     };
     const feed = (
       id: string,
       at: Date,
       source: FeedSource,
+      userId: number,
       profile: Raw['profile'],
-    ): Raw => ({ id, at, source, profile });
+    ): Raw => ({ id, at, source, userId, profile });
     const raw: Raw[] = [
       ...studies.map((s) =>
         feed(
           `study:${s.id}`,
           s.occurredAt,
           { kind: 'activity', type: s.type },
+          s.user.id,
           s.user.profile,
         ),
       ),
@@ -268,6 +300,7 @@ export class RankingService {
           `badge:${b.id}`,
           b.awardedAt,
           { kind: 'badge', name: b.badge.name },
+          b.user.id,
           b.user.profile,
         ),
       ),
@@ -279,6 +312,7 @@ export class RankingService {
                 `arena:${w.id}`,
                 w.settledAt,
                 { kind: 'arena_win' },
+                winner.id,
                 winner.profile,
               ),
             ]
@@ -289,6 +323,7 @@ export class RankingService {
           `event:${e.id}`,
           e.createdAt,
           { kind: 'event', type: e.type, value: e.value },
+          e.user.id,
           e.user.profile,
         ),
       ),
@@ -301,7 +336,7 @@ export class RankingService {
           ? [
               {
                 id: r.id,
-                name: maskName(r.profile?.fullName),
+                name: rankingDisplayName(r.profile?.fullName, r.userId),
                 avatarUrl: r.profile?.avatar ?? null,
                 text: line.text,
                 kind: line.kind,
@@ -354,6 +389,20 @@ export class RankingService {
         ORDER BY value DESC, ph."userId" ASC`;
       return rows.map((r) => ({ userId: r.userId, value: Number(r.value) }));
     }
+    if (metric === 'time') {
+      // StudyTime rows carry the learner day; a period starts on its first day.
+      const fromDay = start ? getBusinessDayKey(start) : null;
+      const rows = await this.prisma.$queryRaw<
+        { userId: number; value: number }[]
+      >`
+        SELECT st."userId" AS "userId", SUM(st.seconds)::int AS value
+        FROM "StudyTime" st JOIN "User" u ON u.id = st."userId"
+        WHERE u.role = 'STUDENT'
+          ${fromDay ? Prisma.sql`AND st."dayKey" >= ${fromDay}` : Prisma.empty}
+        GROUP BY st."userId" HAVING SUM(st.seconds) > 0
+        ORDER BY value DESC, st."userId" ASC`;
+      return rows.map((r) => ({ userId: r.userId, value: Number(r.value) }));
+    }
     if (metric === 'streak') {
       const rows = await this.prisma.userStats.findMany({
         where: { streakCount: { gt: 0 }, user: student },
@@ -393,6 +442,16 @@ export class RankingService {
         _sum: { points: true },
       });
       return sum._sum.points ?? 0;
+    }
+    if (metric === 'time') {
+      const sum = await this.prisma.studyTime.aggregate({
+        where: {
+          userId,
+          ...(start ? { dayKey: { gte: getBusinessDayKey(start) } } : {}),
+        },
+        _sum: { seconds: true },
+      });
+      return sum._sum.seconds ?? 0;
     }
     if (metric === 'streak') {
       const row = await this.prisma.userStats.findUnique({
@@ -460,7 +519,7 @@ export class RankingService {
         u.id,
         {
           userId: u.id,
-          displayName: u.profile?.fullName || `Học viên #${u.id}`,
+          displayName: rankingDisplayName(u.profile?.fullName, u.id),
           avatarUrl: u.profile?.avatar ?? null,
           avatarFrame: u.profile?.avatarFrame ?? null,
           badgeKey: u.profile?.badgeKey ?? null,

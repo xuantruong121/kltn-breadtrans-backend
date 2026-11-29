@@ -1,14 +1,19 @@
 /**
  * Bảng xếp hạng (owner 2026-11-08): levels from XP, periods in Vietnam time,
- * the weekly league standing, masked names and the activity feed's words.
+ * the weekly league standing, display names and the activity feed's words.
  * Pure: no Prisma, no I/O.
  */
 import { vietnamDayStart } from '../events/arena-questions.logic';
 import { BUSINESS_ROLLOVER_DELAY_MS } from '../../common/time/business-time.util';
 
-export type RankingMetric = 'xp' | 'streak' | 'referral';
+export type RankingMetric = 'xp' | 'time' | 'streak' | 'referral';
 export type RankingPeriod = 'today' | 'week' | 'month' | 'all';
-export const RANKING_METRICS: RankingMetric[] = ['xp', 'streak', 'referral'];
+export const RANKING_METRICS: RankingMetric[] = [
+  'xp',
+  'time',
+  'streak',
+  'referral',
+];
 export const RANKING_PERIODS: RankingPeriod[] = [
   'today',
   'week',
@@ -27,13 +32,13 @@ export function xpLevel(totalPoints: number): number {
   return Math.max(1, level);
 }
 
-/** "Nguyễn Văn An" → "Nguyễn A.": enough to recognise a friend, not to find a stranger. */
-export function maskName(fullName: string | null | undefined): string {
-  const words = (fullName ?? '').trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return 'Học viên';
-  if (words.length === 1) return words[0];
-  const last = words[words.length - 1];
-  return `${words[0]} ${last.charAt(0).toLocaleUpperCase('vi-VN')}.`;
+/** The name a learner shows under on every ranking surface: board, podium, hall and activity. */
+export function rankingDisplayName(
+  fullName: string | null | undefined,
+  userId: number,
+): string {
+  const name = (fullName ?? '').trim();
+  return name || `Học viên #${userId}`;
 }
 
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -66,6 +71,19 @@ export const STREAK_MILESTONES = [3, 7, 14, 30, 60, 100, 200, 365];
 export function streakMilestone(before: number, after: number): number | null {
   if (after <= before) return null;
   return STREAK_MILESTONES.find((m) => before < m && after >= m) ?? null;
+}
+
+/**
+ * A learner's best streak after the running one changed to `next`: it only
+ * ever grows, so ending a streak never takes the record away (owner
+ * 2026-11-29; the column is UserStats.longestStreak).
+ */
+export function bestStreak(
+  previous: number | null | undefined,
+  next: number,
+): number {
+  const best = Math.floor(Number(previous) || 0);
+  return Math.max(best, Math.floor(Number(next) || 0));
 }
 
 export const LEAGUE_TIERS = ['Đồng', 'Bạc', 'Vàng', 'Bạch Kim', 'Kim Cương'];
