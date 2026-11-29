@@ -1,6 +1,6 @@
 /**
  * Bảng xếp hạng (owner 2026-11-08): levels from XP, periods in Vietnam time,
- * the weekly league standing, masked names and the activity feed's words.
+ * the weekly league standing, display names and the activity feed's words.
  * Pure: no Prisma, no I/O.
  */
 import { vietnamDayStart } from '../events/arena-questions.logic';
@@ -27,13 +27,13 @@ export function xpLevel(totalPoints: number): number {
   return Math.max(1, level);
 }
 
-/** "Nguyễn Văn An" → "Nguyễn A.": enough to recognise a friend, not to find a stranger. */
-export function maskName(fullName: string | null | undefined): string {
-  const words = (fullName ?? '').trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return 'Học viên';
-  if (words.length === 1) return words[0];
-  const last = words[words.length - 1];
-  return `${words[0]} ${last.charAt(0).toLocaleUpperCase('vi-VN')}.`;
+/** The name a learner shows under on every ranking surface: board, podium, hall and activity. */
+export function rankingDisplayName(
+  fullName: string | null | undefined,
+  userId: number,
+): string {
+  const name = (fullName ?? '').trim();
+  return name || `Học viên #${userId}`;
 }
 
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;

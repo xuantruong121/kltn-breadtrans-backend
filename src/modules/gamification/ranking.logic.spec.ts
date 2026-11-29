@@ -1,8 +1,8 @@
 import {
   activityText,
   leagueStanding,
-  maskName,
   periodStart,
+  rankingDisplayName,
   streakMilestone,
   weeklyNextTier,
   xpLevel,
@@ -21,13 +21,19 @@ describe('xpLevel', () => {
   });
 });
 
-describe('maskName', () => {
-  it('keeps the first word and the initial of the last', () => {
-    expect(maskName('Nguyễn Văn An')).toBe('Nguyễn A.');
-    expect(maskName('  Trần   bình ')).toBe('Trần B.');
-    expect(maskName('Tín')).toBe('Tín');
-    expect(maskName('')).toBe('Học viên');
-    expect(maskName(null)).toBe('Học viên');
+describe('rankingDisplayName', () => {
+  it('keeps full names trimmed at the ends and falls back to Học viên #id', () => {
+    expect(rankingDisplayName('Nguyễn Văn An', 1)).toBe('Nguyễn Văn An');
+    expect(rankingDisplayName('Học viên BreadTrans 3', 3)).toBe(
+      'Học viên BreadTrans 3',
+    );
+    expect(rankingDisplayName('  Trường   Nguyễn  ', 9)).toBe(
+      'Trường   Nguyễn',
+    );
+    expect(rankingDisplayName('', 12)).toBe('Học viên #12');
+    expect(rankingDisplayName('   ', 12)).toBe('Học viên #12');
+    expect(rankingDisplayName(null, 12)).toBe('Học viên #12');
+    expect(rankingDisplayName(undefined, 12)).toBe('Học viên #12');
   });
 });
 

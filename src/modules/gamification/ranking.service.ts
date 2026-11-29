@@ -9,8 +9,8 @@ import {
   activityText,
   leagueStanding,
   DUNGEON_FEED_FLOOR,
-  maskName,
   periodStart,
+  rankingDisplayName,
   xpLevel,
   type FeedSource,
   type RankingMetric,
@@ -60,8 +60,8 @@ const STUDY_TYPES = [
 /**
  * The ranking page (owner 2026-11-08): XP by day, week, month or all time,
  * the current streak, and referrals; the learner's own place and weekly
- * league standing; a hall of fame; and a feed of recent learning with masked
- * names. Learners only (role STUDENT).
+ * league standing; a hall of fame; and a feed of recent learning under the
+ * same display names as the board. Learners only (role STUDENT).
  */
 /** How long a computed standing is reused (see standings()). */
 export const RANKING_CACHE_MS = 60_000;
@@ -179,6 +179,7 @@ export class RankingService {
     const student = { role: Role.STUDENT };
     const userSelect = {
       select: {
+        id: true,
         role: true,
         profile: { select: { fullName: true, avatar: true } },
       },
@@ -246,20 +247,23 @@ export class RankingService {
       id: string;
       at: Date;
       source: FeedSource;
+      userId: number;
       profile: { fullName: string | null; avatar: string | null } | null;
     };
     const feed = (
       id: string,
       at: Date,
       source: FeedSource,
+      userId: number,
       profile: Raw['profile'],
-    ): Raw => ({ id, at, source, profile });
+    ): Raw => ({ id, at, source, userId, profile });
     const raw: Raw[] = [
       ...studies.map((s) =>
         feed(
           `study:${s.id}`,
           s.occurredAt,
           { kind: 'activity', type: s.type },
+          s.user.id,
           s.user.profile,
         ),
       ),
@@ -268,6 +272,7 @@ export class RankingService {
           `badge:${b.id}`,
           b.awardedAt,
           { kind: 'badge', name: b.badge.name },
+          b.user.id,
           b.user.profile,
         ),
       ),
@@ -279,6 +284,7 @@ export class RankingService {
                 `arena:${w.id}`,
                 w.settledAt,
                 { kind: 'arena_win' },
+                winner.id,
                 winner.profile,
               ),
             ]
@@ -289,6 +295,7 @@ export class RankingService {
           `event:${e.id}`,
           e.createdAt,
           { kind: 'event', type: e.type, value: e.value },
+          e.user.id,
           e.user.profile,
         ),
       ),
@@ -301,7 +308,7 @@ export class RankingService {
           ? [
               {
                 id: r.id,
-                name: maskName(r.profile?.fullName),
+                name: rankingDisplayName(r.profile?.fullName, r.userId),
                 avatarUrl: r.profile?.avatar ?? null,
                 text: line.text,
                 kind: line.kind,
@@ -460,7 +467,7 @@ export class RankingService {
         u.id,
         {
           userId: u.id,
-          displayName: u.profile?.fullName || `Học viên #${u.id}`,
+          displayName: rankingDisplayName(u.profile?.fullName, u.id),
           avatarUrl: u.profile?.avatar ?? null,
           avatarFrame: u.profile?.avatarFrame ?? null,
           badgeKey: u.profile?.badgeKey ?? null,
