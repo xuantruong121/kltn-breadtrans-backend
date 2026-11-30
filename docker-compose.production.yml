@@ -122,7 +122,9 @@ services:
       - web
     # Không expose ra internet trực tiếp — Caddy làm reverse proxy
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
+      # 127.0.0.1, not localhost: the app listens on 0.0.0.0 (IPv4 only) while
+      # busybox wget in Alpine resolves localhost to ::1 first and is refused.
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
