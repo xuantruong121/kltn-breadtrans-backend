@@ -80,8 +80,15 @@ async function bootstrap() {
     .addBearerAuth()
     .build();
 
-  const documentFactory = () => SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api/docs', app, documentFactory);
+  // Swagger lists every route and DTO. In production it stays off unless
+  // SWAGGER_ENABLED=true is set on purpose (security review 2026-11-30).
+  if (
+    process.env.NODE_ENV !== 'production' ||
+    process.env.SWAGGER_ENABLED === 'true'
+  ) {
+    const documentFactory = () => SwaggerModule.createDocument(app, config);
+    SwaggerModule.setup('api/docs', app, documentFactory);
+  }
 
   // ─── CORS Configuration ───────────────────────────────────────────────────
   // Development: mở toàn bộ để dễ test (localhost, tunnel URL, Vercel preview...)
