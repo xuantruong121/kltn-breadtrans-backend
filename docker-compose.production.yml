@@ -101,6 +101,9 @@ services:
       # A larger young generation: fewer scavenges for the many short-lived
       # objects of each request; p95 at 1000 learners went from ~1.7 s to ~0.6 s.
       NODE_OPTIONS: ${NODE_OPTIONS:---max-semi-space-size=32}
+      # The application reads REDIS_URL only (REDIS_HOST/PORT are ignored and the
+      # code falls back to localhost:6379). The password is hex, so it is URL-safe.
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD}
@@ -142,6 +145,9 @@ services:
       # A larger young generation: fewer scavenges for the many short-lived
       # objects of each request; p95 at 1000 learners went from ~1.7 s to ~0.6 s.
       NODE_OPTIONS: ${NODE_OPTIONS:---max-semi-space-size=32}
+      # The application reads REDIS_URL only (REDIS_HOST/PORT are ignored and the
+      # code falls back to localhost:6379). The password is hex, so it is URL-safe.
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD}
