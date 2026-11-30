@@ -71,6 +71,17 @@ function emailTaken(error: unknown): never {
   throw error;
 }
 
+/**
+ * The hash of a throw-away value, cost 12 like the real ones (hashed once,
+ * on the first sign-in that needs it). login() compares against it when the
+ * e-mail has no password to compare with.
+ */
+let missingUserHash: Promise<string> | undefined;
+function getMissingUserHash(): Promise<string> {
+  missingUserHash ??= bcrypt.hash(crypto.randomBytes(16).toString('hex'), 12);
+  return missingUserHash;
+}
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -297,8 +308,12 @@ export class AuthService {
       where: { email },
       include: { profile: true },
     });
-    const isPasswordValid =
-      !!user?.password && (await bcrypt.compare(password, user.password));
+    // An unknown email, or an account with no password (Google only), still
+    // pays for one bcrypt compare, so the answer time does not tell which
+    // emails have an account.
+    const hashToCompare = user?.password ?? (await getMissingUserHash());
+    const passwordMatches = await bcrypt.compare(password, hashToCompare);
+    const isPasswordValid = !!user?.password && passwordMatches;
     if (!user || !isPasswordValid) {
       await this.loginGuard.recordFailure(email);
       throw new UnauthorizedException('Email hoặc mật khẩu không chính xác.');

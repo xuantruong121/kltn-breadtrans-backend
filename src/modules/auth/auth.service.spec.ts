@@ -169,6 +169,45 @@ describe('AuthService', () => {
       ).rejects.toThrow(UnauthorizedException);
     });
 
+    it('an unknown email still pays for one bcrypt compare, so timing hides which emails exist', async () => {
+      mockCtx.prisma.user.findUnique.mockResolvedValue(null);
+      (bcrypt.compare as jest.Mock).mockClear();
+      // The mock answers true by default: a missing account must not sign in anyway.
+      (bcrypt.compare as jest.Mock).mockResolvedValueOnce(true);
+
+      await expect(
+        service.login(
+          { email: 'nobody@example.com', password: 'Secret#123' },
+          'test-device',
+        ),
+      ).rejects.toThrow(UnauthorizedException);
+
+      expect(bcrypt.compare).toHaveBeenCalledTimes(1);
+      expect(bcrypt.compare).toHaveBeenCalledWith(
+        'Secret#123',
+        expect.any(String),
+      );
+    });
+
+    it('an account without a password (Google only) pays the compare too and cannot sign in', async () => {
+      mockCtx.prisma.user.findUnique.mockResolvedValue({
+        id: 7,
+        email: 'google@example.com',
+        password: null,
+      } as any);
+      (bcrypt.compare as jest.Mock).mockClear();
+      (bcrypt.compare as jest.Mock).mockResolvedValueOnce(true);
+
+      await expect(
+        service.login(
+          { email: 'google@example.com', password: 'Secret#123' },
+          'test-device',
+        ),
+      ).rejects.toThrow(UnauthorizedException);
+
+      expect(bcrypt.compare).toHaveBeenCalledTimes(1);
+    });
+
     it('should throw UnauthorizedException for invalid password', async () => {
       mockCtx.prisma.user.findUnique.mockResolvedValue({
         id: 1,
