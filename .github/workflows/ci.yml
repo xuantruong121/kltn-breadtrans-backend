@@ -12,9 +12,9 @@ on:
 
 concurrency:
   group: backend-ci-${{ github.workflow }}-${{ github.ref }}
-  # A push to develop also deploys (job below); cancelling a run that is already
+  # A push to main also deploys (job below); cancelling a run that is already
   # deploying would cut the SSH session mid-build. Other refs still cancel.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -130,11 +130,12 @@ jobs:
   deploy:
     name: Deploy to VPS
     needs: quality
-    # Only a push to develop in this repository reaches the secrets of the
+    # Only a push to main (the production branch: GIT_WORKFLOW.md, merges come
+    # from develop by pull request) in this repository reaches the secrets of the
     # `production` environment: never a pull request, never a fork.
     if: >-
       github.event_name == 'push' &&
-      github.ref == 'refs/heads/develop' &&
+      github.ref == 'refs/heads/main' &&
       github.repository == 'xuantruong121/kltn-breadtrans-backend'
     runs-on: ubuntu-latest
     timeout-minutes: 25

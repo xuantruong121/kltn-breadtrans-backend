@@ -4,7 +4,7 @@
 #
 # Việc làm, theo thứ tự (dừng ngay ở bước lỗi đầu tiên):
 #   1. giữ khoá chạy một lần (không hai lần triển khai song song);
-#   2. lấy nhánh DEPLOY_BRANCH (mặc định develop); không có gì mới thì thoát;
+#   2. lấy nhánh DEPLOY_BRANCH (mặc định main, nhánh production của dự án); không có gì mới thì thoát;
 #   3. sao lưu DB (pg_dump, kiểm đọc được bằng pg_restore -l) TRƯỚC khi đổi mã, giữ 5 bản gần nhất
 #      trong ~/pre-deploy-backups (ngoài thư mục repo);
 #   4. git merge --ff-only, dựng lại ảnh api và speaking-worker, bật lại CHỈ hai dịch vụ đó;
@@ -18,7 +18,7 @@ set -euo pipefail
 trap '' HUP   # mất kết nối SSH giữa chừng không được giết lệnh đang dựng ảnh
 cd "$(dirname "$0")/../.."
 
-BRANCH="${DEPLOY_BRANCH:-develop}"
+BRANCH="${DEPLOY_BRANCH:-main}"
 BACKUP_DIR="${PRE_DEPLOY_BACKUP_DIR:-$HOME/pre-deploy-backups}"
 COMPOSE=(docker compose -f docker-compose.production.yml --env-file .env.production)
 
