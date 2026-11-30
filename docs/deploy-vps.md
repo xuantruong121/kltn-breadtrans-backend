@@ -291,3 +291,44 @@ Bản sao lưu chỉ có giá trị khi đã khôi phục được; ghi kết qu
 | Đăng nhập xong bị đăng xuất khi tải lại | Cookie refresh không đi qua `/api` của Vercel (thiếu `API_ORIGIN` hoặc `AUTH_COOKIE_PATH` sai) | Kiểm biến Vercel và `AUTH_COOKIE_PATH=/api/auth`; Redeploy |
 | Chấm nói không chạy | Worker không thấy Redis hoặc `MOCK_AZURE_SPEECH` sai | `logs speaking-worker`; kiểm `.env.production` |
 | `migrate deploy` báo lỗi lúc khởi động `api` | Khôi phục chưa xong hoặc cơ sở dữ liệu khác | Không sửa tay; xem `logs api` rồi hỏi |
+
+## 12. CI/CD: tự triển khai khi push `develop`
+
+Luồng: push `develop` → job `quality` của `.github/workflows/ci.yml` (lint, tsc, test) → nếu xanh, job `deploy` SSH vào VPS và chạy `scripts/deploy/deploy.sh`. Giao diện không nằm trong luồng này: Vercel tự dựng khi push repo frontend.
+
+`deploy.sh` (chạy trên VPS) làm theo thứ tự và dừng ở lỗi đầu tiên: giữ khoá chạy một lần; `git fetch`, thoát nếu không có commit mới; **sao lưu DB trước** (`pg_dump`, kiểm `pg_restore -l`, giữ 5 bản gần nhất trong `~/pre-deploy-backups`, ngoài repo); `git merge --ff-only`; `build api speaking-worker`; `up -d --no-deps api speaking-worker`; đợi cả hai `healthy`; gọi `/api/health`. Nó **không bao giờ** chạm Postgres, Redis, Caddy hay volume, không dùng `down`, `-v` hay `git reset --hard`, và không in nhật ký dịch vụ ra đầu ra của CI (repo công khai nên nhật ký Actions ai cũng đọc được).
+
+### Cài đặt (một lần)
+
+1. **Khoá riêng cho CI** (Git Bash trên máy phát triển, không đặt passphrase vì khoá bị giới hạn ở bước 2):
+   ```bash
+   ssh-keygen -t ed25519 -f ~/.ssh/breadtrans_ci -C "github-actions-deploy" -N ""
+   cat ~/.ssh/breadtrans_ci.pub
+   ```
+2. **Giới hạn khoá trên VPS**: thêm khoá công khai vào `~/.ssh/authorized_keys` của user `deploy` **với lệnh ép buộc**, để khoá này chỉ chạy được đúng một script dù ai cầm nó:
+   ```bash
+   echo 'restrict,command="bash /home/deploy/breadtrans/scripts/deploy/deploy.sh" ssh-ed25519 AAAA…(dán khoá công khai) github-actions-deploy' >> ~/.ssh/authorized_keys
+   ```
+3. **Ghim khoá máy chủ** (để CI không tin ở lần kết nối đầu): trên VPS in dòng `known_hosts`, kiểm rằng địa chỉ đầu dòng đúng là địa chỉ anh vẫn SSH vào:
+   ```bash
+   echo "$(hostname -I | cut -d' ' -f1) $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"
+   ```
+4. **GitHub** (repo backend → Settings → Environments → New environment `production`): trong *Deployment branches* chọn **Selected branches: `develop`**; thêm 4 *Environment secrets*: `VPS_HOST` (địa chỉ IP), `VPS_USER` (`deploy`), `VPS_SSH_KEY` (toàn bộ nội dung tệp `~/.ssh/breadtrans_ci`, gồm cả dòng BEGIN/END), `VPS_KNOWN_HOSTS` (dòng ở bước 3). Sau đó xoá tệp khoá riêng trên máy phát triển (`rm ~/.ssh/breadtrans_ci`); cần thì sinh lại.
+5. **Lần đầu, kéo mã bằng tay** (script nằm trong commit mới, VPS chưa có): `cd /home/deploy/breadtrans && git pull --ff-only`. Từ lần push kế tiếp, CI/CD tự làm.
+6. Khuyến nghị: bật *branch protection* cho `develop` (chặn force-push). Ai ghi được vào `develop` là chạy được mã trên VPS.
+
+### Kiểm tra
+
+Push một commit nhỏ lên `develop`. Trong tab **Actions** thấy `quality` rồi `Deploy to VPS` xanh, dòng cuối của job là `DEPLOY_OK <mã 7 ký tự>`. Trên VPS: `git log --oneline -1` khớp, `docker compose ... ps` báo `api` và `speaking-worker` healthy.
+
+### Khi triển khai hỏng
+
+`deploy.sh` in `DEPLOY_FAILED: …` và dừng; nếu `api` không healthy nó in thêm cách lùi. Bản sao lưu trước triển khai nằm ở `~/pre-deploy-backups/pre-deploy_<ngày>_<mã cũ>.dump`.
+- Mã hỏng nhưng DB chưa đổi: trên VPS `git checkout --detach <mã cũ>`, rồi `docker compose -f docker-compose.production.yml --env-file .env.production build api speaking-worker && docker compose -f docker-compose.production.yml --env-file .env.production up -d --no-deps api speaking-worker`. Sau đó sửa lỗi trên `develop`; nhớ `git checkout develop` trước khi CI chạy lại (script từ chối khi VPS không ở nhánh `develop`).
+- Migration đã chạy: **không** tự `down`; khôi phục từ bản sao lưu bằng cách như mục 9 (vào DB tạm trước, so số dòng, rồi mới quyết định). Việc ghi đè DB thật cần anh duyệt từng lệnh.
+
+### Giới hạn cần biết
+
+- Chỉ `api` và `speaking-worker` được dựng lại. Đổi `Caddyfile`, `postgres`, `redis`, `postgres-backup` hoặc `.env.production` vẫn làm tay: `up -d <dịch vụ>` đúng dịch vụ đó.
+- Migration chạy tự động khi `api` khởi động (`prisma migrate deploy`) trên DB thật, ngay sau bản sao lưu. Migration xoá hoặc đổi cột cần xem xét kỹ trước khi push.
+- Khi chạy xong `deploy.sh` đã lấy `origin/develop` mới nhất lúc đó, có thể mới hơn commit đã qua CI nếu có hai lần push sát nhau (lượt sau đứng chờ trong hàng đợi, không bị huỷ).
