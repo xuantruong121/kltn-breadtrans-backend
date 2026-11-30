@@ -137,7 +137,7 @@ cp .env.production.example .env.production
 chmod 600 .env.production
 ```
 
-Mở `.env.production` bằng VS Code trên VPS và điền giá trị thật theo chú thích trong tệp. Sinh mới: `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `OTP_SECRET` (`openssl rand -base64 48`) và cặp VAPID. Các khoá bên thứ ba lấy từ `.env` máy phát triển; anh tự chép, không gửi qua chat hay lưu vào git. Dùng chung bucket R2 với máy phát triển nghĩa là hai môi trường chạm cùng tệp.
+Mở `.env.production` bằng VS Code trên VPS và điền giá trị thật theo chú thích trong tệp. Sinh mới trên VPS: `POSTGRES_PASSWORD` và `REDIS_PASSWORD` bằng `openssl rand -hex 32` (chỉ chữ và số, vì mật khẩu Postgres nằm trong địa chỉ kết nối và các ký tự `/ + = @ : # ?` làm hỏng nó), `JWT_SECRET`, `JWT_REFRESH_SECRET`, `OTP_SECRET` bằng `openssl rand -base64 48`, và cặp VAPID. Các khoá bên thứ ba lấy từ `.env` máy phát triển; anh tự chép, không gửi qua chat hay lưu vào git. Dùng chung bucket R2 với máy phát triển nghĩa là hai môi trường chạm cùng tệp.
 
 Chưa có tên miền: `API_HOST=api.<IP viết bằng dấu gạch>.sslip.io` (IP `203.0.113.10` thì `api.203-0-113-10.sslip.io`). Caddy tự xin chứng chỉ Let's Encrypt cho tên này. Nếu Caddy báo vượt hạn mức của Let's Encrypt cho `sslip.io`, đổi sang một tên miền con khác hoặc mua tên miền sớm.
 
