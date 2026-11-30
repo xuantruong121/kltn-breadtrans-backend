@@ -323,6 +323,8 @@ Luồng: merge vào `main` → job `quality` của `.github/workflows/ci.yml` (l
 
 Merge một PR `develop` → `main` (hoặc push một commit nhỏ vào `main` nếu anh được phép). Trong tab **Actions** thấy `quality` rồi `Deploy to VPS` xanh, dòng cuối của job là `DEPLOY_OK <mã 7 ký tự>`. Trên VPS: `git log --oneline -1` khớp, `docker compose ... ps` báo `api` và `speaking-worker` healthy.
 
+Kiểm chứng đường SSH (30/11/2026): sau khi merge PR #102 vào `main`, job `Deploy to VPS` xanh trong 6 giây và log ghi `Đã ở 23a2e56; không có gì để triển khai.` Khoá ép buộc, khoá máy chủ được ghim và quyền của user `deploy` chạy đúng; lượt đó chưa có thay đổi nào để dựng lại.
+
 ### Khi triển khai hỏng
 
 `deploy.sh` in `DEPLOY_FAILED: …` và dừng; nếu `api` không healthy nó in thêm cách lùi. Bản sao lưu trước triển khai nằm ở `~/pre-deploy-backups/pre-deploy_<ngày>_<mã cũ>.dump`.
