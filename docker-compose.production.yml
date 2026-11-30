@@ -90,6 +90,11 @@ services:
       target: production
     container_name: breadtrans-api
     restart: unless-stopped
+    # Memory ceiling so one runaway request cannot starve Postgres and Redis on
+    # the 8 GB host. Idle use measured 30/11/2026: 181 MiB; the limit is a guard,
+    # not a target. Raise API_MEM_LIMIT if `docker stats` shows it near the cap
+    # under load.
+    mem_limit: ${API_MEM_LIMIT:-2g}
     env_file:
       - path: .env.production
         required: false
@@ -139,6 +144,8 @@ services:
     container_name: breadtrans-speaking-worker
     command: ["node", "dist/src/worker/speaking-worker.main.js"]
     restart: unless-stopped
+    # Same guard as the API. Idle use measured 30/11/2026: 113 MiB.
+    mem_limit: ${WORKER_MEM_LIMIT:-1g}
     env_file:
       - path: .env.production
         required: false
