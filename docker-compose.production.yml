@@ -1,3 +1,7 @@
+# Run with the variables file for interpolation as well as for the containers:
+#   docker compose -f docker-compose.production.yml --env-file .env.production up -d
+# There are no fallback passwords: a missing variable stops `compose` instead of
+# starting a database with a guessable one (docs/deploy-vps.md).
 name: breadtrans-production
 
 services:
@@ -7,16 +11,16 @@ services:
     container_name: breadtrans-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres_test_pw}
-      POSTGRES_DB: ${POSTGRES_DB:-breadtrans_test}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required (see .env.production.example)}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required (see .env.production.example)}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required (see .env.production.example)}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
       - internal
     # Không expose ra ngoài host — chỉ API mới connect được
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-breadtrans_test}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -28,7 +32,7 @@ services:
     restart: unless-stopped
     command: >
       redis-server
-      --requirepass ${REDIS_PASSWORD:-redis_test_pw}
+      --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required (see .env.production.example)}
       --appendonly yes
       --appendfsync everysec
     volumes:
@@ -36,10 +40,47 @@ services:
     networks:
       - internal
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-redis_test_pw}", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
+
+  # ─── Daily logical backup (pg_dump -Fc) ───────────────────────────────────────
+  # The same worker as the development stack (docker/postgres-backup): one dump a
+  # day at 00:01 Vietnam time, verified with `pg_restore -l`, kept 14 days, written
+  # outside the Postgres data volume. The database must be named kltn_db because the
+  # R2 sync job recognises only kltn_db_YYYYMMDD_HHMMSS.dump.
+  postgres-backup:
+    image: postgres:15-alpine
+    container_name: breadtrans-postgres-backup
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+      BACKUP_AT: "00:01"
+      BACKUP_UTC_OFFSET_MINUTES: "420"
+      BACKUP_RETENTION_DAYS: "14"
+      POSTGRES_READY_RETRY_SECONDS: "30"
+      POSTGRES_READY_MAX_ATTEMPTS: "20"
+      BACKUP_FAILURE_RETRY_SECONDS: "300"
+    volumes:
+      - ./docker/postgres-backup/backup.sh:/usr/local/bin/backup.sh:ro
+      - ${BACKUP_HOST_DIR:-./db-backups}:/backups
+    entrypoint: ["/bin/sh", "/usr/local/bin/backup.sh"]
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f backup.sh >/dev/null && [ -w /backups ]"]
+      interval: 5m
+      timeout: 10s
+      retries: 3
+      start_period: 30s
 
   # ─── NestJS API ───────────────────────────────────────────────────────────────
   api:
@@ -56,14 +97,18 @@ services:
       # Capacity run 2026-11-09 (load-tests/capacity): with Prisma's default pool
       # (2 x CPUs + 1 = 5 on 2 vCPU) interactive transactions (TOEIC answer saves,
       # submissions) ran out of connections at ~1000 learners (P2028).
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres_test_pw}@postgres:5432/${POSTGRES_DB:-breadtrans_test}?schema=public&connection_limit=${API_DB_POOL:-20}&pool_timeout=10
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public&connection_limit=${API_DB_POOL:-20}&pool_timeout=10
       # A larger young generation: fewer scavenges for the many short-lived
       # objects of each request; p95 at 1000 learners went from ~1.7 s to ~0.6 s.
       NODE_OPTIONS: ${NODE_OPTIONS:---max-semi-space-size=32}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_test_pw}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
       SPEAKING_PIPELINE_MODE: ${SPEAKING_PIPELINE_MODE:-bullmq}
+      # The 00:02 copy of the day's dump to the R2 backup bucket reads this folder.
+      POSTGRES_BACKUP_DIR: /backups
+    volumes:
+      - ${BACKUP_HOST_DIR:-./db-backups}:/backups
     depends_on:
       postgres:
         condition: service_healthy
@@ -93,19 +138,20 @@ services:
       - path: .env.production
         required: false
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres_test_pw}@postgres:5432/${POSTGRES_DB:-breadtrans_test}?schema=public&connection_limit=${WORKER_DB_POOL:-5}&pool_timeout=10
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public&connection_limit=${WORKER_DB_POOL:-5}&pool_timeout=10
       # A larger young generation: fewer scavenges for the many short-lived
       # objects of each request; p95 at 1000 learners went from ~1.7 s to ~0.6 s.
       NODE_OPTIONS: ${NODE_OPTIONS:---max-semi-space-size=32}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_test_pw}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
       SPEAKING_PIPELINE_MODE: bullmq
       SPEAKING_WORKER_CONCURRENCY: ${SPEAKING_WORKER_CONCURRENCY:-1}
       SPEAKING_WORKER_RATE_LIMIT_MAX: ${SPEAKING_WORKER_RATE_LIMIT_MAX:-1}
       SPEAKING_WORKER_RATE_LIMIT_DURATION_MS: ${SPEAKING_WORKER_RATE_LIMIT_DURATION_MS:-1000}
       SPEAKING_JOB_TIMEOUT_MS: ${SPEAKING_JOB_TIMEOUT_MS:-20000}
-      MOCK_AZURE_SPEECH: ${MOCK_AZURE_SPEECH:-true}
+      # Real Azure Speech by default in production; set true only to rehearse.
+      MOCK_AZURE_SPEECH: ${MOCK_AZURE_SPEECH:-false}
     depends_on:
       postgres:
         condition: service_healthy
@@ -131,6 +177,8 @@ services:
       - "80:80"
       - "443:443"
       - "443:443/udp"   # HTTP/3
+    environment:
+      API_HOST: ${API_HOST:?API_HOST is required (see .env.production.example)}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

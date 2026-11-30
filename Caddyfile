@@ -1,8 +1,12 @@
-# Thay YOUR_DOMAIN bằng domain thực của bạn (ví dụ: api.breadtrans.xyz)
-# Caddy sẽ tự động xin SSL từ Let's Encrypt
+# Caddy xin và gia hạn chứng chỉ Let's Encrypt cho tên miền trong biến API_HOST.
+# API_HOST đặt trong .env.production (docker-compose.production.yml chuyển nó vào container):
+#   - tên miền tạm khi chưa mua tên miền: api.<IP viết bằng dấu gạch>.sslip.io
+#     (ví dụ IP 203.0.113.10 thì api.203-0-113-10.sslip.io)
+#   - sau khi có tên miền: api.<tên miền của anh>, bản ghi A trỏ về IP VPS.
+# Xem docs/deploy-vps.md.
 
-breadtrans.edu.vn {
-    # Reverse proxy tới NestJS API
+{$API_HOST} {
+    # Reverse proxy tới NestJS API (cùng mạng Docker "web")
     reverse_proxy api:3000
 
     # Gzip compression
@@ -16,23 +20,15 @@ breadtrans.edu.vn {
         X-Content-Type-Options nosniff
         # XSS protection
         X-XSS-Protection "1; mode=block"
-        # HSTS (enable sau khi đã test SSL)
+        # HSTS
         Strict-Transport-Security "max-age=31536000; includeSubDomains"
         # Xóa server header
         -Server
     }
 
-    # Log requests
+    # Nhật ký truy cập ra stdout: xem bằng `docker compose logs caddy`, không cần thư mục ghi riêng.
     log {
-        output file /var/log/caddy/access.log {
-            roll_size 10mb
-            roll_keep 5
-        }
+        output stdout
         format json
     }
 }
-
-# Redirect www → non-www (nếu cần)
-# www.YOUR_DOMAIN.com {
-#     redir https://YOUR_DOMAIN.com{uri} permanent
-# }
