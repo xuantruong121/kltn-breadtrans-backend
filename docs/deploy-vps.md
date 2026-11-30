@@ -1,0 +1,293 @@
+# Triển khai BreadTrans lên VPS
+
+Tài liệu này mô tả cách đưa backend, cơ sở dữ liệu, Redis và worker chấm nói lên một VPS Ubuntu 24.04 bằng Docker Compose, đẩy bản sao cơ sở dữ liệu lên, và nối với giao diện chạy trên Vercel. Các lệnh chạy lần lượt theo thứ tự. Mọi bí mật (mật khẩu, khoá API) nằm trong `.env.production` trên VPS và **không bao giờ** vào git.
+
+## 0. Kiến trúc
+
+```
+Trình duyệt ──https──> Vercel (giao diện Next.js, tên miền www hoặc *.vercel.app)
+                         │  /api/*  được Next.js chuyển tiếp (rewrite) sang API_ORIGIN
+                         ▼
+                    VPS: Caddy :80/:443 ──> api :3000 ──> postgres (kltn_db)
+                                              │  └────> redis
+                    speaking-worker (BullMQ) ─┘
+                    postgres-backup: pg_dump mỗi ngày 00:01 (giờ Việt Nam)
+```
+
+- Chỉ Caddy mở cổng ra ngoài (80, 443). Postgres và Redis nằm trong mạng `internal` của Docker, không công bố cổng nào.
+- Cơ sở dữ liệu trên VPS tên **`kltn_db`**, vì tác vụ chép bản sao lưu lên R2 chỉ nhận tệp `kltn_db_YYYYMMDD_HHMMSS.dump`.
+- Thư mục triển khai: `/home/deploy/breadtrans`. **Không dùng `/home/deploy/app`**: đó là thư mục của một dự án khác (ToTo Barbershop) trên máy khác, và quy trình tự động của dự án đó chạy `git reset --hard` ở đấy.
+- Các tệp ảnh, âm thanh, PDF ở Cloudflare R2, không nằm trong bản sao lưu cơ sở dữ liệu. Cơ sở dữ liệu chỉ giữ địa chỉ của chúng.
+
+## 1. Bí mật đã lộ trong repository công khai: phải thay
+
+Repository công khai nên mọi thứ từng commit coi như ai cũng đọc được, kể cả lịch sử. Kiểm tra ngày 30/11/2026 (so từng giá trị trong `.env` thật với toàn bộ tệp theo dõi và lịch sử git) cho thấy:
+
+| Bí mật | Nơi lộ | Việc phải làm |
+|---|---|---|
+| `JWT_SECRET` của máy phát triển | Ba script QA (đã gỡ khỏi mã) và 3 commit cũ | Production dùng giá trị **sinh mới**. Máy phát triển nên đổi `JWT_SECRET` trong `.env` (mọi phiên đăng nhập cũ hết hiệu lực) |
+| Khoá riêng VAPID của máy phát triển | 2 commit cũ | Production dùng cặp VAPID **sinh mới** (`npx web-push generate-vapid-keys`) và đặt khoá công khai mới vào `NEXT_PUBLIC_VAPID_PUBLIC_KEY` trên Vercel |
+| Mật khẩu chung của 4 tài khoản mẫu (`admin@` và `student1–3@breadtrans.com`) | `prisma/seed.ts`, hơn 20 script QA | `scripts/deploy/after-restore.sh` đặt mật khẩu mới ngẫu nhiên trên VPS |
+
+Các khoá khác (Gemini, R2, Azure, SMTP, PayOS, Google, OTP, `JWT_REFRESH_SECRET`) **không** thấy trong mã hay lịch sử; có thể dùng lại giá trị đang chạy. Việc quét dùng mẫu chuỗi nên chỉ chứng minh được "không thấy", không chứng minh được "không có".
+
+Không xoá lịch sử git (viết lại hàng trăm commit trên repository công khai gây hại nhiều hơn lợi); thay khoá mới là đủ.
+
+## 2. Chuẩn bị
+
+Cần có: địa chỉ IP của VPS, mật khẩu `root` do nhà cung cấp gửi (lưu trong trình quản lý mật khẩu, không dán vào chat hay vào tệp trong repository), và một máy Windows có OpenSSH (`ssh -V`).
+
+### 2.1. Tạo khoá SSH (trên máy anh, PowerShell)
+
+```powershell
+ssh-keygen -t ed25519 -f $HOME\.ssh\breadtrans_vps -C "breadtrans-vps"
+```
+
+Đặt passphrase. Hai tệp tạo ra: `breadtrans_vps` (khoá riêng, giữ kín) và `breadtrans_vps.pub` (khoá công khai).
+
+## 3. Cài đặt máy chủ (một lần, bằng root)
+
+Vào lần đầu bằng mật khẩu root của nhà cung cấp: `ssh root@<IP>`. Sau đó:
+
+```bash
+# Cập nhật hệ thống, múi giờ
+apt update && apt -y upgrade
+timedatectl set-timezone Asia/Ho_Chi_Minh
+
+# Người dùng deploy, đăng nhập bằng khoá
+adduser --disabled-password --gecos "" deploy
+usermod -aG sudo deploy
+echo 'deploy ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-deploy && chmod 440 /etc/sudoers.d/90-deploy
+install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
+# Dán MỘT dòng nội dung tệp breadtrans_vps.pub (không phải khoá riêng) rồi nhấn Ctrl+D:
+cat >> /home/deploy/.ssh/authorized_keys
+chown deploy:deploy /home/deploy/.ssh/authorized_keys && chmod 600 /home/deploy/.ssh/authorized_keys
+```
+
+**Mở cửa sổ PowerShell thứ hai và kiểm tra đăng nhập bằng khoá trước khi khoá chặt SSH:**
+
+```powershell
+ssh -i $HOME\.ssh\breadtrans_vps deploy@<IP>
+```
+
+Chỉ khi vào được, quay lại phiên root và khoá chặt `sshd`. Tệp phải đặt tên bắt đầu bằng `00-` vì `sshd` lấy giá trị đầu tiên đọc được và Ubuntu có sẵn tệp `50-cloud-init.conf` có thể bật lại đăng nhập bằng mật khẩu:
+
+```bash
+cat > /etc/ssh/sshd_config.d/00-breadtrans.conf <<'EOF'
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+EOF
+sshd -t && systemctl reload ssh
+```
+
+Rồi kiểm tra lại: `ssh -i ... deploy@<IP>` vẫn vào được; `ssh root@<IP>` bị từ chối. Đừng đóng phiên root cũ cho tới khi chắc chắn.
+
+```bash
+# Tường lửa: chỉ 22, 80, 443 (443/udp cho HTTP/3)
+apt -y install ufw fail2ban unattended-upgrades
+ufw default deny incoming && ufw default allow outgoing
+ufw allow 22/tcp && ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 443/udp
+ufw --force enable
+systemctl enable --now fail2ban
+echo unattended-upgrades unattended-upgrades/enable_auto_updates boolean true | debconf-set-selections
+dpkg-reconfigure -f noninteractive unattended-upgrades
+
+# Docker Engine và plugin compose, từ kho chính thức của Docker
+apt -y install ca-certificates curl
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo ${UBUNTU_CODENAME:-$VERSION_CODENAME}) stable" > /etc/apt/sources.list.d/docker.list
+apt update && apt -y install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+usermod -aG docker deploy
+install -d -o deploy -g deploy /home/deploy/breadtrans
+```
+
+Lưu ý: cổng mà Docker công bố **vượt qua** `ufw`. Vì vậy `docker-compose.production.yml` chỉ công bố 80 và 443 của Caddy; không bao giờ thêm `ports:` cho Postgres hay Redis.
+
+## 4. Kết nối VPS trong Remote Explorer (VS Code)
+
+1. Cài tiện ích **Remote - SSH** (Microsoft).
+2. Mở `C:\Users\<tên>\.ssh\config` và thêm một mục **mới**, giữ nguyên các mục cũ:
+   ```
+   Host breadtrans-vps
+       HostName <IP VPS>
+       User deploy
+       Port 22
+       IdentityFile ~/.ssh/breadtrans_vps
+       IdentitiesOnly yes
+   ```
+   (Nếu máy đã có mục của VPS khác, ví dụ `toto-vps` đăng nhập `root`, **không dùng lại** và không mở thư mục của nó.)
+3. Mở Remote Explorer, chọn danh sách **Remotes (Tunnels/SSH)**, bấm **Refresh**: `breadtrans-vps` hiện dưới mục SSH. Cách khác: nút **+** cạnh SSH, nhập `ssh deploy@<IP> -i ~/.ssh/breadtrans_vps`, chọn tệp config ở trên.
+4. Bấm biểu tượng **Connect in New Window** cạnh `breadtrans-vps`. Lần đầu chọn nền tảng **Linux** và **Continue** ở hộp dấu vân tay máy chủ; VS Code tự cài VS Code Server trên VPS.
+5. **File → Open Folder** `/home/deploy/breadtrans`. **Terminal → New Terminal** chạy lệnh ngay trên VPS; sửa `.env.production` bằng chính VS Code.
+6. Lỗi thường gặp:
+   - `Permission denied (publickey)`: khoá công khai chưa vào `authorized_keys` (tệp quyền 600, thư mục `.ssh` quyền 700, đúng chủ sở hữu `deploy`).
+   - `Host key verification failed` hoặc cảnh báo dấu vân tay đổi: IP từng thuộc máy khác; xoá dòng cũ bằng `ssh-keygen -R <IP>` rồi vào lại.
+   - Cửa sổ treo ở "Setting up SSH Host": kiểm tra `ssh -i ... deploy@<IP>` chạy được ngoài VS Code; VPS cần ra được Internet để tải VS Code Server.
+
+## 5. Mã nguồn và `.env.production`
+
+```bash
+cd /home/deploy/breadtrans
+git clone https://github.com/<tài khoản>/kltn-breadtrans-backend.git .
+git checkout develop        # nhánh đã gộp các thay đổi triển khai
+cp .env.production.example .env.production
+chmod 600 .env.production
+```
+
+Mở `.env.production` bằng VS Code trên VPS và điền giá trị thật theo chú thích trong tệp. Sinh mới trên VPS: `POSTGRES_PASSWORD` và `REDIS_PASSWORD` bằng `openssl rand -hex 32` (chỉ chữ và số, vì mật khẩu Postgres nằm trong địa chỉ kết nối và các ký tự `/ + = @ : # ?` làm hỏng nó), `JWT_SECRET`, `JWT_REFRESH_SECRET`, `OTP_SECRET` bằng `openssl rand -base64 48`, và cặp VAPID. Các khoá bên thứ ba lấy từ `.env` máy phát triển; anh tự chép, không gửi qua chat hay lưu vào git. Dùng chung bucket R2 với máy phát triển nghĩa là hai môi trường chạm cùng tệp.
+
+Chưa có tên miền: `API_HOST=api.<IP viết bằng dấu gạch>.sslip.io` (IP `203.0.113.10` thì `api.203-0-113-10.sslip.io`). Caddy tự xin chứng chỉ Let's Encrypt cho tên này. Nếu Caddy báo vượt hạn mức của Let's Encrypt cho `sslip.io`, đổi sang một tên miền con khác hoặc mua tên miền sớm.
+
+Kiểm tra cấu hình trước khi chạy (thiếu biến thì lệnh dừng, không có mật khẩu mặc định):
+
+```bash
+docker compose -f docker-compose.production.yml --env-file .env.production config > /dev/null && echo "cấu hình hợp lệ"
+```
+
+## 6. Đẩy toàn bộ cơ sở dữ liệu lên VPS
+
+Chỉ khởi động Postgres và Redis **trước**, chưa khởi động `api`: container `api` chạy `prisma migrate deploy` khi khởi động, sẽ tạo schema trống và làm hỏng bước khôi phục.
+
+```bash
+docker compose -f docker-compose.production.yml --env-file .env.production up -d postgres redis
+docker compose -f docker-compose.production.yml --env-file .env.production ps
+```
+
+### 6.1. Trên máy phát triển: tạo bản sao (chỉ đọc kltn_db)
+
+Dùng `docker cp`, không dùng chuyển hướng `>` của PowerShell (nó làm hỏng tệp nhị phân):
+
+```powershell
+docker exec kltn-postgres pg_dump -U postgres -d kltn_db -Fc --no-owner --no-privileges -f /tmp/kltn_db_for_vps.dump
+docker cp kltn-postgres:/tmp/kltn_db_for_vps.dump .\kltn_db_for_vps.dump
+docker exec kltn-postgres rm /tmp/kltn_db_for_vps.dump
+Get-FileHash .\kltn_db_for_vps.dump -Algorithm SHA256
+```
+
+Đây là ảnh chụp tại thời điểm chạy lệnh; thay đổi về sau trên máy phát triển không tự sang VPS. Dừng dùng ứng dụng phát triển trong lúc chép nếu muốn bản sao khớp tuyệt đối.
+
+### 6.2. Chép lên VPS
+
+```powershell
+scp -i $HOME\.ssh\breadtrans_vps .\kltn_db_for_vps.dump deploy@<IP>:/home/deploy/breadtrans/
+```
+
+Trên VPS: `chmod 600 kltn_db_for_vps.dump && sha256sum kltn_db_for_vps.dump` và so với giá trị ở máy phát triển (không phân biệt chữ hoa thường).
+
+### 6.3. Khôi phục
+
+```bash
+cd /home/deploy/breadtrans
+docker compose -f docker-compose.production.yml --env-file .env.production exec -T postgres \
+  sh -c 'pg_restore --no-owner --no-privileges --exit-on-error -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < kltn_db_for_vps.dump
+```
+
+### 6.4. Đối chiếu số dòng từng bảng với máy phát triển
+
+`scripts/deploy/table-counts.sh` đếm chính xác số dòng của mọi bảng (118 bảng gồm cả `_prisma_migrations`), chỉ đọc. Chạy ở hai nơi rồi so hai kết quả.
+
+Trên VPS (trong `/home/deploy/breadtrans`):
+
+```bash
+PSQL_CMD='docker compose -f docker-compose.production.yml --env-file .env.production exec -T postgres sh -c "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -At"' \
+  bash scripts/deploy/table-counts.sh > counts_vps.txt
+```
+
+Trên máy phát triển (Git Bash, trong thư mục backend):
+
+```bash
+PSQL_CMD='docker exec -i kltn-postgres psql -U postgres -d kltn_db -At' bash scripts/deploy/table-counts.sh > counts_dev.txt
+```
+
+Chép `counts_vps.txt` về máy phát triển (hoặc ngược lại) và chạy `diff counts_dev.txt counts_vps.txt`. Ngay sau khi khôi phục hai tệp phải giống hệt nhau. Sau bước 6.5 chỉ được khác dòng `PushSubscription` (VPS là 0). Nếu máy phát triển được dùng thêm sau lúc sao thì những bảng ứng dụng ghi thêm sẽ lệch; đó là bình thường nhưng phải giải thích được từng dòng. Kiểm tra thêm: `_prisma_migrations` cùng số dòng, và các chuỗi tự tăng khớp (`npm run db:resync-sequences` trong container nếu lệch).
+
+### 6.5. Đổi mật khẩu tài khoản mẫu và dọn phiên
+
+Cần ảnh `api` đã build (script băm bcrypt bằng chính thư viện của ứng dụng):
+
+```bash
+docker compose -f docker-compose.production.yml --env-file .env.production build api
+bash scripts/deploy/after-restore.sh --yes
+```
+
+Script đặt mật khẩu ngẫu nhiên mới cho `admin@` và `student1–3@breadtrans.com` (in **một lần** ra màn hình, lưu ngay vào trình quản lý mật khẩu), xoá `refreshToken`, `sessionToken` của bảng `User` và toàn bộ `PushSubscription`. Chỉ sửa cơ sở dữ liệu trong Postgres của VPS.
+
+### 6.6. Xoá tệp sao
+
+```bash
+shred -u kltn_db_for_vps.dump
+```
+
+Giữ bản gốc ở máy phát triển (thư mục sao lưu), không để bản nào trong repository.
+
+## 7. Khởi động toàn bộ và kiểm tra
+
+```bash
+docker compose -f docker-compose.production.yml --env-file .env.production up -d --build
+docker compose -f docker-compose.production.yml --env-file .env.production ps        # tất cả healthy
+docker compose -f docker-compose.production.yml --env-file .env.production logs --tail 50 api
+curl -fsS https://<API_HOST>/api/health
+```
+
+Container `api` chạy `prisma migrate deploy` khi khởi động: với cơ sở dữ liệu đã khôi phục không có migration nào chờ. Kiểm tra: `docker compose ... exec api npx prisma migrate status` báo "Database schema is up to date".
+
+Lần đầu Caddy cần 10–60 giây để xin chứng chỉ; xem `docker compose ... logs caddy`.
+
+## 8. Nối Vercel, Google và PayOS
+
+**Vercel** (Project → Settings → Environment Variables, môi trường Production; sau đó Redeploy):
+
+| Biến | Giá trị |
+|---|---|
+| `API_ORIGIN` | `https://<API_HOST>` (không có `/` cuối) |
+| `NEXT_PUBLIC_API_URL` | `/api` |
+| `NEXT_PUBLIC_SOCKET_URL` | `https://<API_HOST>` |
+| `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | khoá công khai VAPID mới |
+
+Trình duyệt gọi `/api` cùng nguồn gốc với giao diện; Next.js chuyển tiếp sang VPS, nên cookie refresh (đường dẫn `/api/auth`) là cookie bên thứ nhất. Backend cần `CORS_ORIGIN` và `FRONTEND_URL` đúng địa chỉ Vercel (khớp chính xác, không có `/` cuối); các bản Preview của Vercel có địa chỉ khác sẽ không được phép.
+
+**Google OAuth** (Google Cloud Console → Credentials): thêm địa chỉ Vercel vào *Authorized JavaScript origins*; thêm `https://<API_HOST>/auth/google/callback` vào *Authorized redirect URIs*; `GOOGLE_CALLBACK_URL` trong `.env.production` giống hệt.
+
+**PayOS** (bảng điều khiển PayOS): URL webhook là `https://<API_HOST>/api/payments/payos/webhook`.
+
+**Khi có tên miền:** thêm bản ghi A `api` trỏ về IP VPS; đổi `API_HOST`, `GOOGLE_CALLBACK_URL` (cả trên Google Console), URL webhook PayOS, `API_ORIGIN` và `NEXT_PUBLIC_SOCKET_URL` trên Vercel; `docker compose ... up -d` lại; Caddy tự xin chứng chỉ mới.
+
+## 9. Sao lưu
+
+- `postgres-backup` chạy `pg_dump -Fc` mỗi ngày 00:01 giờ Việt Nam, kiểm tra bằng `pg_restore -l`, giữ 14 ngày, ghi vào `db-backups/` (ngoài thể tích dữ liệu Postgres).
+- 00:02 tác vụ trong `api` chép bản mới lên bucket sao lưu R2 (riêng, không công khai).
+- **Thử khôi phục thật** (làm một lần ngay sau khi triển khai, rồi định kỳ): khôi phục bản sao lưu mới nhất vào một cơ sở dữ liệu tạm tên khác và so số dòng:
+
+```bash
+cd /home/deploy/breadtrans
+LATEST=$(ls -t db-backups/kltn_db_*.dump | head -1); echo "$LATEST"
+docker compose -f docker-compose.production.yml --env-file .env.production exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" drill_test'
+docker compose -f docker-compose.production.yml --env-file .env.production exec -T postgres sh -c 'pg_restore --no-owner --no-privileges --exit-on-error -U "$POSTGRES_USER" -d drill_test' < "$LATEST"
+docker compose -f docker-compose.production.yml --env-file .env.production exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d drill_test -At -c "select count(*) from \"User\""'
+docker compose -f docker-compose.production.yml --env-file .env.production exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" drill_test'
+```
+
+Bản sao lưu chỉ có giá trị khi đã khôi phục được; ghi kết quả vào nhật ký.
+
+## 10. Vận hành hằng ngày
+
+- **Cập nhật phiên bản:** `git pull` rồi `docker compose -f docker-compose.production.yml --env-file .env.production up -d --build`. Migration mới tự chạy khi `api` khởi động.
+- **Xem nhật ký:** `docker compose ... logs -f --tail 100 api` (hoặc `speaking-worker`, `caddy`).
+- **Khởi động lại một dịch vụ:** `docker compose ... restart api`.
+- **Tuyệt đối không chạy:** `docker compose down -v`, `docker volume prune`, `docker system prune --volumes`: chúng xoá thể tích dữ liệu Postgres. `docker compose down` (không `-v`) an toàn.
+- **Không bao giờ chạy seed trên VPS:** `prisma/seed.ts` không có trong ảnh production và tự từ chối khi `NODE_ENV=production`.
+- **Trước khi bảo trì lớn:** sao lưu có nhãn bằng `pg_dump -Fc` (cách ở mục 6.1, đổi tên tệp cho rõ), chép về máy phát triển.
+
+## 11. Sự cố thường gặp
+
+| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+|---|---|---|
+| `compose` dừng với "POSTGRES_PASSWORD is required" | Thiếu biến hoặc quên `--env-file .env.production` | Thêm biến, chạy lại với `--env-file` |
+| Caddy không có chứng chỉ | DNS chưa trỏ đúng, cổng 80/443 bị chặn, hoặc vượt hạn mức Let's Encrypt | `logs caddy`; kiểm `ufw status`; đổi tên miền con |
+| Giao diện báo lỗi CORS | `CORS_ORIGIN` không khớp chính xác địa chỉ Vercel | Sửa `.env.production`, `up -d` lại `api` |
+| Đăng nhập xong bị đăng xuất khi tải lại | Cookie refresh không đi qua `/api` của Vercel (thiếu `API_ORIGIN` hoặc `AUTH_COOKIE_PATH` sai) | Kiểm biến Vercel và `AUTH_COOKIE_PATH=/api/auth`; Redeploy |
+| Chấm nói không chạy | Worker không thấy Redis hoặc `MOCK_AZURE_SPEECH` sai | `logs speaking-worker`; kiểm `.env.production` |
+| `migrate deploy` báo lỗi lúc khởi động `api` | Khôi phục chưa xong hoặc cơ sở dữ liệu khác | Không sửa tay; xem `logs api` rồi hỏi |

@@ -1190,6 +1190,13 @@ async function assertSeedTarget() {
 }
 
 async function main() {
+  // The demo accounts below share one password that is written in this file, and
+  // the repository is public: this seed must never run against a production server.
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'SEED REFUSED: NODE_ENV=production. The seed creates demo accounts with a known password.',
+    );
+  }
   await assertSeedTarget();
   // Fail before any write when a fixed Speaking task id already holds another
   // task (a database whose extra tasks were created in a different order).

@@ -6,8 +6,12 @@ const { randomUUID } = require('crypto');
 const path = require('path');
 const fs = require('fs');
 
-const JWT_SECRET =
-  '8fe80d1b6eaf0e7874442df29b9fb405564808c20d16ae38be8d658c77fd05f5';
+// The signing secret is the backend's own JWT_SECRET, taken from the environment.
+// (A literal here was committed to a public repository on 2026-11-30 and removed.)
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  throw new Error('JWT_SECRET is required: set it to the value of the backend under test');
+}
 const FRONTEND_URL = 'http://localhost:3000';
 const SCREENSHOT_DIR = path.resolve(
   'D:/Study/KLTN/artifacts/dictation-listening-repair/screenshots',
