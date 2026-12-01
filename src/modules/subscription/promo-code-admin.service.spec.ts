@@ -65,6 +65,58 @@ describe('PromoCodeAdminService.create', () => {
   });
 });
 
+describe('PromoCodeAdminService.list', () => {
+  const make = (total: number) => {
+    const prisma = {
+      promoCode: {
+        count: jest.fn().mockResolvedValue(total),
+        findMany: jest.fn().mockResolvedValue([row()]),
+      },
+    };
+    return { prisma, service: new PromoCodeAdminService(prisma as never) };
+  };
+
+  it('pages 20 at a time, newest first with id as tie-break, and reports the totals', async () => {
+    const { prisma, service } = make(45);
+    const result = await service.list('WINBACK', 3);
+    expect(prisma.promoCode.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { source: 'WINBACK' },
+        skip: 40,
+        take: 20,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      }),
+    );
+    expect(prisma.promoCode.count).toHaveBeenCalledWith({
+      where: { source: 'WINBACK' },
+    });
+    expect(result.meta).toEqual({
+      total: 45,
+      page: 3,
+      limit: 20,
+      totalPages: 3,
+    });
+    expect(result.data).toHaveLength(1);
+  });
+
+  it('lists every source when none is asked for', async () => {
+    const { prisma, service } = make(1);
+    await service.list();
+    expect(prisma.promoCode.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: {}, skip: 0, take: 20 }),
+    );
+  });
+
+  it('clamps a hostile page and limit, and an empty list is one page', async () => {
+    const { prisma, service } = make(0);
+    const result = await service.list(undefined, -3, 100000);
+    expect(prisma.promoCode.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skip: 0, take: 100 }),
+    );
+    expect(result.meta.totalPages).toBe(1);
+  });
+});
+
 /** A transaction that hands its callback a client with one stored code. */
 const makeTx = (stored: ReturnType<typeof row> | null) => {
   const tx = {

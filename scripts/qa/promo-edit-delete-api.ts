@@ -25,9 +25,8 @@ async function main() {
     return res;
   };
   const list = async () =>
-    (await call('GET', '/admin/promo-codes?source=ADMIN', t)).data as Array<
-      Record<string, any>
-    >;
+    (await call('GET', '/admin/promo-codes?source=ADMIN&limit=100', t)).data
+      .data as Array<Record<string, any>>;
   const byCode = async (code: string) =>
     (await list()).find((row) => row.code === code);
 

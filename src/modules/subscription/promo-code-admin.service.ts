@@ -120,14 +120,35 @@ export class PromoCodeAdminService {
     }
   }
 
-  async list(source?: 'ADMIN' | 'WINBACK'): Promise<PromoCodeAdminDto[]> {
-    const rows = await this.prisma.promoCode.findMany({
-      where: source ? { source } : {},
-      include: withUsage,
-      orderBy: { createdAt: 'desc' },
-      take: 200,
-    });
-    return rows.map((row) => this.toDto(row));
+  async list(
+    source?: 'ADMIN' | 'WINBACK',
+    pageNumber?: number,
+    pageSize?: number,
+  ): Promise<{
+    data: PromoCodeAdminDto[];
+    meta: { total: number; page: number; limit: number; totalPages: number };
+  }> {
+    const where = source ? { source } : {};
+    const page = Math.max(1, Math.floor(Number(pageNumber)) || 1);
+    const limit = Math.min(
+      100,
+      Math.max(1, Math.floor(Number(pageSize)) || 20),
+    );
+    const [total, rows] = await Promise.all([
+      this.prisma.promoCode.count({ where }),
+      this.prisma.promoCode.findMany({
+        where,
+        include: withUsage,
+        // id breaks ties, so a page never repeats or skips a row.
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+    ]);
+    return {
+      data: rows.map((row) => this.toDto(row)),
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) || 1 },
+    };
   }
 
   /**

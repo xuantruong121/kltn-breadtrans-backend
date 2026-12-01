@@ -155,7 +155,7 @@ async function main() {
   );
 
   const list = await call('GET', '/admin/promo-codes', admin.token);
-  const row = (list.data ?? []).find((p: any) => p.code === code);
+  const row = (list.data?.data ?? []).find((p: any) => p.code === code);
   check(
     'the admin list shows 1 use and 13,000 given',
     row?.redemptions === 1 && row?.discountGivenVnd === 13000,
