@@ -855,6 +855,62 @@ export class MarketService {
     };
   }
 
+  /**
+   * The happy end of an approved order: the gift reached the learner. Only an
+   * 'approved' order can be closed this way, and the CAS makes a double click
+   * a no-op. 'completed' can still be turned into 'refunded' afterwards by
+   * markFulfillmentFailed (a gift reported lost after delivery).
+   */
+  async markDelivered(orderId: number, adminName: string) {
+    const order = await this.prisma.marketOrder.findUnique({
+      where: { id: orderId },
+    });
+    if (!order) {
+      throw new NotFoundException(`Không tìm thấy đơn hàng #${orderId}.`);
+    }
+    if (order.status !== 'approved') {
+      throw new BadRequestException(
+        `Chỉ có thể chốt giao xong cho đơn đã duyệt (trạng thái hiện tại: ${order.status})`,
+      );
+    }
+
+    const updatedOrder = await this.prisma.$transaction(async (tx) => {
+      const casResult = await tx.marketOrder.updateMany({
+        where: { id: orderId, status: 'approved' },
+        data: { status: 'completed' },
+      });
+      if (casResult.count === 0) {
+        throw new ConflictException(
+          'Đơn đổi quà đã được xử lý, vui lòng tải lại trang.',
+        );
+      }
+      await tx.marketPhysicalRedemption.updateMany({
+        where: {
+          orderId,
+          status: { in: ['PENDING', 'PROCESSING', 'SHIPPED'] },
+        },
+        data: { status: 'DELIVERED' },
+      });
+      return (await tx.marketOrder.findUnique({ where: { id: orderId } }))!;
+    });
+
+    this.eventsGateway.sendOrderReviewUpdate(order.userId, {
+      orderId: order.id,
+      status: 'completed',
+      totalBanh: order.totalBanh,
+      reviewerName: adminName,
+    });
+    await this.notifyLearner(order.userId, {
+      title: 'Quà của bạn đã được giao',
+      body: 'Đơn đổi quà của bạn đã hoàn tất.',
+    });
+
+    return {
+      ...updatedOrder,
+      reason: (updatedOrder.bankSnapshot as any)?.reason || null,
+    };
+  }
+
   /** The order is already settled, so a failed notification only gets logged. */
   private async notifyLearner(
     userId: number,

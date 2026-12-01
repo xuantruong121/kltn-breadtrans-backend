@@ -198,6 +198,17 @@ export class MarketController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
   @ApiBearerAuth()
+  @Patch('orders/:id/mark-delivered')
+  @ApiOperation({
+    summary: '[Admin] Chốt một đơn ĐÃ DUYỆT là đã giao xong (trạng thái cuối)',
+  })
+  markDelivered(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
+    return this.marketService.markDelivered(id, req.user.email || 'Admin');
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN)
+  @ApiBearerAuth()
   @Patch('orders/:id/mark-fulfillment-failed')
   @ApiOperation({
     summary:

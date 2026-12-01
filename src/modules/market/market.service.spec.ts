@@ -876,6 +876,85 @@ describe('MarketService', () => {
     });
   });
 
+  describe('markDelivered — approved order closes as completed', () => {
+    const approvedOrder = {
+      id: 43,
+      userId: 7,
+      status: 'approved',
+      totalBanh: 80,
+      items: [{ productId: 1, quantity: 1 }],
+      studentName: 'Học viên',
+    };
+
+    it.each(['pending', 'rejected', 'refunded', 'completed'])(
+      'refuses an order that is %s',
+      async (status) => {
+        mockPrismaService.marketOrder.findUnique.mockResolvedValue({
+          ...approvedOrder,
+          status,
+        });
+        mockPrismaService.$transaction.mockClear();
+
+        await expect(
+          service.markDelivered(43, 'admin@x.com'),
+        ).rejects.toThrow();
+        expect(mockPrismaService.$transaction).not.toHaveBeenCalled();
+      },
+    );
+
+    it('sets completed with a CAS on approved and marks the shipment delivered, without touching Bánh Mì or stock', async () => {
+      mockPrismaService.marketOrder.findUnique.mockResolvedValueOnce(
+        approvedOrder,
+      );
+      const tx: any = {
+        marketOrder: {
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          findUnique: jest
+            .fn()
+            .mockResolvedValue({ ...approvedOrder, status: 'completed' }),
+        },
+        marketProduct: { updateMany: jest.fn() },
+        marketPhysicalRedemption: {
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
+      };
+      mockPrismaService.$transaction.mockImplementation((cb: any) => cb(tx));
+      mockGamificationService.awardBanh.mockClear();
+
+      const result = await service.markDelivered(43, 'admin@x.com');
+
+      expect(tx.marketOrder.updateMany).toHaveBeenCalledWith({
+        where: { id: 43, status: 'approved' },
+        data: { status: 'completed' },
+      });
+      expect(tx.marketPhysicalRedemption.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { status: 'DELIVERED' } }),
+      );
+      expect(mockGamificationService.awardBanh).not.toHaveBeenCalled();
+      expect(tx.marketProduct.updateMany).not.toHaveBeenCalled();
+      expect(result.status).toBe('completed');
+    });
+
+    it('a lost race (CAS count 0) is a conflict, not a second write', async () => {
+      mockPrismaService.marketOrder.findUnique.mockResolvedValueOnce(
+        approvedOrder,
+      );
+      const tx: any = {
+        marketOrder: {
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+          findUnique: jest.fn(),
+        },
+        marketPhysicalRedemption: { updateMany: jest.fn() },
+      };
+      mockPrismaService.$transaction.mockImplementation((cb: any) => cb(tx));
+
+      await expect(service.markDelivered(43, 'admin@x.com')).rejects.toThrow(
+        'đã được xử lý',
+      );
+      expect(tx.marketPhysicalRedemption.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe('adjustCurrency — idempotent Admin adjustment', () => {
     const dto = {
       userId: 9,
