@@ -96,4 +96,33 @@ describeWithIsolatedRedis('AuthSessionStore.rotate on real Redis', () => {
     expect(await plain.get(userId, 'dev-a')).toBeNull();
     expect(await plain.list(userId)).toEqual([]);
   });
+
+  it('a session that is not remembered expires in 12 hours, the device list keeps 30 days (owner 2026-12-01)', async () => {
+    const userId = nextUser();
+    const store = new AuthSessionStore(redis);
+    await store.create(userId, 'dev-long', 'long-0', { remember: true });
+    await store.create(userId, 'dev-short', 'short-0', { remember: false });
+    const near = (ttl: number, seconds: number) =>
+      ttl > seconds - 60 && ttl <= seconds;
+
+    expect(
+      near(await redis.ttl(`auth:session:${userId}:dev-short`), 12 * 3600),
+    ).toBe(true);
+    expect(
+      near(await redis.ttl(`auth:session:${userId}:dev-long`), 30 * 24 * 3600),
+    ).toBe(true);
+    expect(
+      near(await redis.ttl(`auth:sessions:${userId}`), 30 * 24 * 3600),
+    ).toBe(true);
+
+    // The Lua rotation keeps both TTLs of its kind.
+    const out = await store.rotate(userId, 'dev-short', 'short-0', 'short-1');
+    expect(out.kind).toBe('ROTATED');
+    expect(
+      near(await redis.ttl(`auth:session:${userId}:dev-short`), 12 * 3600),
+    ).toBe(true);
+    expect(
+      near(await redis.ttl(`auth:sessions:${userId}`), 30 * 24 * 3600),
+    ).toBe(true);
+  });
 });

@@ -7,9 +7,11 @@ import { AuthController } from './auth.controller';
 import { getJwtSecret } from './auth.constants';
 import { AuthService } from './auth.service';
 import {
+  ABSOLUTE_SESSION_LIFETIME_MS,
   AuthSessionStore,
   MAX_SESSIONS_PER_USER,
   ROTATION_GRACE_MS,
+  SESSION_ONLY_IDLE_SECONDS,
   hashToken,
 } from './session-store';
 
@@ -112,6 +114,112 @@ describe('AuthSessionStore', () => {
     expect(await store.get(1, 'd1')).toBeNull();
     expect(redis.store.has('user:1:device:d1:logged_out_at')).toBe(true);
     expect((await store.rotate(1, 'd1', 'B', 'E', 30)).kind).toBe('MISSING');
+  });
+
+  describe('session lifetimes (owner 2026-12-01)', () => {
+    const HOUR = 60 * 60 * 1000;
+
+    it('a session older than 180 days ends however recently it was used', async () => {
+      const redis = memoryRedis();
+      const store = new AuthSessionStore(redis as any);
+      await store.create(1, 'd1', 'A', { remember: true }, 0);
+      // Used every week, so it is never idle, yet the absolute cap still ends it.
+      let token = 'A';
+      for (let week = 1; week <= 25; week += 1) {
+        const next = `T${week}`;
+        const out = await store.rotate(
+          1,
+          'd1',
+          token,
+          next,
+          week * 7 * 24 * HOUR,
+        );
+        expect(out.kind).toBe('ROTATED');
+        token = next;
+      }
+      const atCap = ABSOLUTE_SESSION_LIFETIME_MS + 1;
+      expect((await store.rotate(1, 'd1', token, 'X', atCap)).kind).toBe(
+        'EXPIRED',
+      );
+      expect(await store.get(1, 'd1')).toBeNull();
+      expect(redis.store.has('user:1:device:d1:logged_out_at')).toBe(true);
+    });
+
+    it('a remembered session just under 180 days old still rotates', async () => {
+      const store = new AuthSessionStore(memoryRedis() as any);
+      await store.create(1, 'd1', 'A', { remember: true }, 0);
+      const out = await store.rotate(
+        1,
+        'd1',
+        'A',
+        'B',
+        ABSOLUTE_SESSION_LIFETIME_MS - 1,
+      );
+      expect(out.kind).toBe('ROTATED');
+    });
+
+    it('a session that was not remembered ends after 12 hours without use', async () => {
+      const redis = memoryRedis();
+      const store = new AuthSessionStore(redis as any);
+      await store.create(1, 'd1', 'A', { remember: false }, 0);
+      expect((await store.rotate(1, 'd1', 'A', 'B', 11 * HOUR)).kind).toBe(
+        'ROTATED',
+      );
+      // lastUsedAt moved to 11 h: 12 h after that is still fine, 12 h and a moment is not.
+      expect((await store.rotate(1, 'd1', 'B', 'C', 23 * HOUR)).kind).toBe(
+        'ROTATED',
+      );
+      expect((await store.rotate(1, 'd1', 'C', 'D', 35 * HOUR + 1)).kind).toBe(
+        'EXPIRED',
+      );
+      expect(await store.get(1, 'd1')).toBeNull();
+    });
+
+    it('a remembered session is not cut by the 12-hour idle rule', async () => {
+      const store = new AuthSessionStore(memoryRedis() as any);
+      await store.create(1, 'd1', 'A', { remember: true }, 0);
+      expect((await store.rotate(1, 'd1', 'A', 'B', 20 * 24 * HOUR)).kind).toBe(
+        'ROTATED',
+      );
+    });
+
+    it('the session key gets a 12-hour TTL when not remembered and 30 days when remembered', async () => {
+      const redis = memoryRedis();
+      const store = new AuthSessionStore(redis as any);
+      const ttlOf = (key: string) =>
+        (redis.set.mock.calls as unknown[][])
+          .filter((c) => c[0] === key && c[2] === 'EX')
+          .at(-1)?.[3];
+      await store.create(1, 'short', 'A', { remember: false });
+      await store.create(1, 'long', 'B', { remember: true });
+      expect(ttlOf('auth:session:1:short')).toBe(SESSION_ONLY_IDLE_SECONDS);
+      expect(ttlOf('auth:session:1:long')).toBe(30 * 24 * 3600);
+    });
+
+    it('a rotation keeps the session TTL of its kind and the device list at 30 days', async () => {
+      const redis = memoryRedis();
+      const store = new AuthSessionStore(redis as any);
+      await store.create(1, 'short', 'A', { remember: false }, 0);
+      await store.rotate(1, 'short', 'A', 'B', 1000);
+      const call = redis.eval.mock.calls.at(-1) as unknown[];
+      // ARGV: hash, new JSON, session TTL, device id, device-list TTL.
+      expect(call[6]).toBe(String(SESSION_ONLY_IDLE_SECONDS));
+      expect(call[8]).toBe(String(30 * 24 * 3600));
+      expect(await store.rotate(1, 'short', 'B', 'C', 2000)).toMatchObject({
+        kind: 'ROTATED',
+      });
+    });
+
+    it('signing in without "remember" does not shorten the device list of the account', async () => {
+      const redis = memoryRedis();
+      const store = new AuthSessionStore(redis as any);
+      await store.create(1, 'long', 'A', { remember: true });
+      await store.create(1, 'short', 'B', { remember: false });
+      const lastExpire = (redis.expire.mock.calls as unknown[][])
+        .filter((c) => c[0] === 'auth:sessions:1')
+        .at(-1);
+      expect(lastExpire?.[1]).toBe(30 * 24 * 3600);
+    });
   });
 
   it('revokes every device but the one kept', async () => {
@@ -383,6 +491,50 @@ describe('refresh tokens, cookies and revocation', () => {
         (await service.sessions.list(user.id)).map((s) => s.deviceId),
       ).toEqual([device]);
       expect(cookieValue(r, 'bt_dev')).toBe(device);
+    });
+  });
+
+  describe('Google sign-in follows the "Ghi nhớ đăng nhập" box (owner 2026-12-01)', () => {
+    const exchange = async (body: { rememberMe?: boolean }) => {
+      redis.store.set(
+        'auth:google:code:abc',
+        JSON.stringify({ userId: user.id, deviceId: 'made-at-callback' }),
+      );
+      const r = res();
+      await controller.exchangeGoogleCode(
+        { code: 'abc', ...body },
+        req(),
+        r as any,
+      );
+      return r;
+    };
+
+    it('rememberMe true: persistent cookie of 30 days and a remembered session', async () => {
+      const r = await exchange({ rememberMe: true });
+      expect(cookieCall(r)?.[2]).toMatchObject({
+        maxAge: 30 * 24 * 3600 * 1000,
+      });
+      expect((await service.sessions.list(user.id))[0].remember).toBe(true);
+    });
+
+    it('rememberMe false: a session cookie and a session that is not remembered', async () => {
+      const r = await exchange({ rememberMe: false });
+      expect(cookieCall(r)?.[2]).not.toHaveProperty('maxAge');
+      expect((await service.sessions.list(user.id))[0].remember).toBe(false);
+    });
+
+    it('rememberMe missing counts as false, like the password form', async () => {
+      const r = await exchange({});
+      expect(cookieCall(r)?.[2]).not.toHaveProperty('maxAge');
+      expect((await service.sessions.list(user.id))[0].remember).toBe(false);
+    });
+
+    it('a refresh of a session that is not remembered keeps the session cookie', async () => {
+      const first = await exchange({ rememberMe: false });
+      const token = cookieValue(first);
+      const out = res();
+      await controller.refreshTokens(req(`bt_rt=${token}`), out as any);
+      expect(cookieCall(out)?.[2]).not.toHaveProperty('maxAge');
     });
   });
 });

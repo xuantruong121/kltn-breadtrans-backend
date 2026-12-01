@@ -9,6 +9,14 @@ export const MAX_SESSIONS_PER_USER = 10;
 export const ROTATION_GRACE_MS = 30_000;
 /** Access tokens issued before a revocation stay refused this long (> access TTL). */
 const LOGGED_OUT_MARK_SECONDS = 60 * 60;
+/** A session ends this long after the sign-in, however often it is used (owner 2026-12-01). */
+export const ABSOLUTE_SESSION_LIFETIME_MS = 180 * 24 * 60 * 60 * 1000;
+/** A sign-in without "Ghi nhớ đăng nhập" ends after this long without use (owner 2026-12-01). */
+export const SESSION_ONLY_IDLE_SECONDS = 12 * 60 * 60;
+
+/** How long the session's Redis key lives past its last use. */
+const sessionTtlSeconds = (remember: boolean) =>
+  remember ? REFRESH_TOKEN_TTL_SECONDS : SESSION_ONLY_IDLE_SECONDS;
 
 export type StoredSession = {
   deviceId: string;
@@ -26,6 +34,7 @@ export type RotationResult =
   | { kind: 'ROTATED'; session: StoredSession }
   | { kind: 'GRACE'; session: StoredSession }
   | { kind: 'REUSED' }
+  | { kind: 'EXPIRED' }
   | { kind: 'MISSING' };
 
 export const hashToken = (token: string) =>
@@ -57,15 +66,36 @@ export function endedByLogout(
   if (!loggedOutAt || !iatSeconds) return false;
   return iatSeconds < Math.floor(Number(loggedOutAt) / 1000);
 }
+/**
+ * Whether a session has outlived its limits: 180 days since the sign-in for
+ * every session, and 12 hours since the last use for one that was not
+ * remembered.
+ */
+export function endedByAge(
+  session: Pick<StoredSession, 'createdAt' | 'lastUsedAt' | 'remember'>,
+  now: number,
+): boolean {
+  if (now - session.createdAt > ABSOLUTE_SESSION_LIFETIME_MS) return true;
+  return (
+    !session.remember &&
+    now - session.lastUsedAt > SESSION_ONLY_IDLE_SECONDS * 1000
+  );
+}
+
 const passwordChangedKey = (userId: number) =>
   `auth:password-changed-at:${userId}`;
 
 /**
  * The compare-and-set of a rotation, in one Redis step (audit A2/A4,
  * 2026-11-18). KEYS: the session, the account's device set. ARGV: the hash
- * the caller presented, the new session JSON, the TTL in seconds, the device
- * id. Returns {1} when it rotated, {0} when the session is gone, or
- * {2, current JSON} when the stored hash is no longer the presented one.
+ * the caller presented, the new session JSON, the session's TTL in seconds,
+ * the device id, the device set's TTL in seconds. Returns {1} when it
+ * rotated, {0} when the session is gone, or {2, current JSON} when the stored
+ * hash is no longer the presented one.
+ *
+ * The device set keeps the long TTL even when this session's is short: it
+ * lists every device of the account, and a short-lived sign-in must not
+ * shorten the list of the remembered ones (revokeAll reads it).
  */
 const ROTATE_SCRIPT = `
 local cur = redis.call('GET', KEYS[1])
@@ -75,7 +105,7 @@ if not ok or type(s) ~= 'table' then return {0} end
 if s['hash'] == ARGV[1] then
   redis.call('SET', KEYS[1], ARGV[2], 'EX', tonumber(ARGV[3]))
   redis.call('SADD', KEYS[2], ARGV[4])
-  redis.call('EXPIRE', KEYS[2], tonumber(ARGV[3]))
+  redis.call('EXPIRE', KEYS[2], tonumber(ARGV[5]))
   return {1}
 end
 return {2, cur}
@@ -104,7 +134,7 @@ export class AuthSessionStore {
       sessionKey(userId, session.deviceId),
       JSON.stringify(session),
       'EX',
-      REFRESH_TOKEN_TTL_SECONDS,
+      sessionTtlSeconds(session.remember),
     );
     await this.redis.sadd(setKey(userId), session.deviceId);
     await this.redis.expire(setKey(userId), REFRESH_TOKEN_TTL_SECONDS);
@@ -151,6 +181,12 @@ export class AuthSessionStore {
   ): Promise<RotationResult> {
     let session = await this.get(userId, deviceId);
     if (!session) return { kind: 'MISSING' };
+    // Checked here as well as by the key's TTL: a key written before these
+    // limits existed still carries the old 30-day TTL.
+    if (endedByAge(session, now)) {
+      await this.revoke(userId, deviceId, now);
+      return { kind: 'EXPIRED' };
+    }
     const presentedHash = hashToken(presented);
     if (sameHash(session.hash, presentedHash)) {
       const rotated: StoredSession = {
@@ -170,8 +206,9 @@ export class AuthSessionStore {
         setKey(userId),
         presentedHash,
         JSON.stringify(rotated),
-        String(REFRESH_TOKEN_TTL_SECONDS),
+        String(sessionTtlSeconds(rotated.remember)),
         deviceId,
+        String(REFRESH_TOKEN_TTL_SECONDS),
       )) as [number, string?];
       if (reply[0] === 1) return { kind: 'ROTATED', session: rotated };
       if (reply[0] === 0 || !reply[1]) return { kind: 'MISSING' };

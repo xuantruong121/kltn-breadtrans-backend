@@ -379,7 +379,16 @@ export class AuthService {
       this.logger.warn(
         `Refresh token reuse for user ${userId} device ${deviceId}: session revoked`,
       );
-    if (result.kind === 'REUSED' || result.kind === 'MISSING') throw invalid();
+    if (result.kind === 'EXPIRED')
+      this.logger.log(
+        `Session of user ${userId} device ${deviceId} ended by its age limit`,
+      );
+    if (
+      result.kind === 'REUSED' ||
+      result.kind === 'MISSING' ||
+      result.kind === 'EXPIRED'
+    )
+      throw invalid();
 
     return {
       access_token: this.signAccess(user, deviceId),
@@ -560,7 +569,10 @@ export class AuthService {
       where: { id: user.id },
       data: { lastLoginAt: new Date(), loginCount: { increment: 1 } },
     });
-    return this.issueTokens(user, deviceId, { ...meta, remember: true });
+    return this.issueTokens(user, deviceId, {
+      ...meta,
+      remember: dto.rememberMe === true,
+    });
   }
 
   /**
@@ -662,7 +674,7 @@ export class AuthService {
     return this.issueTokensUnlessPasswordChanged(
       user,
       deviceId,
-      { ...meta, remember: true },
+      { ...meta, remember: dto.rememberMe === true },
       startedAt,
     );
   }
@@ -697,6 +709,7 @@ export class AuthService {
     code: string,
     meta: DeviceMeta = {},
     acceptTerms = false,
+    remember = false,
   ) {
     const key = `auth:google:code:${code}`;
     const raw = await this.redis.getdel(key);
@@ -719,7 +732,7 @@ export class AuthService {
       const created = await this.createGoogleUser(payload.pending, true, meta);
       return this.issueTokens(created, meta.deviceId ?? payload.deviceId, {
         ...meta,
-        remember: true,
+        remember,
       });
     }
     const user = await this.prisma.user.findUnique({
@@ -734,7 +747,7 @@ export class AuthService {
     // this exchange does, so the browser's device id wins over the one made then.
     return this.issueTokens(user, meta.deviceId ?? payload.deviceId, {
       ...meta,
-      remember: true,
+      remember,
     });
   }
 

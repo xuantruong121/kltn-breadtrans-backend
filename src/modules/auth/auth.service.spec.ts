@@ -509,6 +509,42 @@ describe('AuthService', () => {
       expect(mockCtx.prisma.user.create).not.toHaveBeenCalled();
     });
 
+    it('Google sign-in remembers the session only when rememberMe is true (owner 2026-12-01)', async () => {
+      jest
+        .spyOn((service as any).googleClient, 'verifyIdToken')
+        .mockResolvedValue({
+          getPayload: () => ({
+            sub: 'existing-google-sub',
+            email: 'existing@gmail.com',
+            email_verified: true,
+            name: 'Existing User',
+          }),
+        });
+      mockCtx.prisma.authAccount.findUnique.mockResolvedValue({
+        id: 1,
+        provider: 'GOOGLE',
+        providerAccountId: 'existing-google-sub',
+        user: {
+          id: 50,
+          email: 'existing@gmail.com',
+          role: Role.STUDENT,
+          profile: { fullName: 'Existing User' },
+        },
+      } as never);
+      mockCtx.prisma.user.update.mockResolvedValue({} as any);
+
+      const signIn = (rememberMe?: boolean) =>
+        service.loginWithGoogle({
+          credential: 'valid-id-token',
+          deviceId: 'device-xyz',
+          ...(rememberMe === undefined ? {} : { rememberMe }),
+        });
+
+      expect((await signIn(true)).remember).toBe(true);
+      expect((await signIn(false)).remember).toBe(false);
+      expect((await signIn()).remember).toBe(false);
+    });
+
     it('should throw ACCOUNT_LINK_REQUIRED if email already exists as a password account', async () => {
       jest
         .spyOn((service as any).googleClient, 'verifyIdToken')
