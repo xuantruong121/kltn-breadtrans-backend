@@ -144,6 +144,14 @@ export class GoogleExchangeDto {
   @IsOptional()
   @IsBoolean()
   acceptTerms?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Giữ phiên 30 ngày (có trần 180 ngày) thay vì hết sau 12 giờ không dùng. Thiếu thì coi là false.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  rememberMe?: boolean;
 }
 
 export class GoogleLoginDto {
@@ -166,6 +174,14 @@ export class GoogleLoginDto {
   @IsOptional()
   @IsBoolean()
   acceptTerms?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Giữ phiên 30 ngày (có trần 180 ngày) thay vì hết sau 12 giờ không dùng. Thiếu thì coi là false.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  rememberMe?: boolean;
 }
 
 export class LinkGoogleAccountDto {
@@ -190,4 +206,12 @@ export class LinkGoogleAccountDto {
   @IsString()
   @IsOptional()
   deviceId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Giữ phiên 30 ngày (có trần 180 ngày) thay vì hết sau 12 giờ không dùng. Thiếu thì coi là false.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  rememberMe?: boolean;
 }

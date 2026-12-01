@@ -291,6 +291,7 @@ export class AuthController {
         body.code,
         { ...consentMetaOf(req), deviceId: deviceIdOf(req) },
         body.acceptTerms === true,
+        body.rememberMe === true,
       ),
     );
   }
