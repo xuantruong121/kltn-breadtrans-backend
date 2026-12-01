@@ -170,7 +170,7 @@ async function runApiChecks(f, tokens) {
   result.checks.redemption = { sameKeySingleOrder: sameOrder, oneDebit: marketBefore.totalBanhRan - afterOrder.totalBanhRan === purchaseRow.totalBanh, oneLedgerRow: purchaseLedger === 1, forgedPriceRejected: forged.passed };
   result.checks.insufficientBalance = insufficient.passed;
   result.checks.stockConcurrency = { oneSuccess: raceSuccess === 1, stockZero: stock.stock === 0 };
-  result.checks.ownership = { learnerCannotListAll: learnerAdminBoundary.passed, otherLearnerDoesNotSeeOrder: !foreignOrders.value.some((order) => order.id === purchaseRow.id), adminCanList: adminOrders.value.some((order) => order.id === purchaseRow.id) };
+  result.checks.ownership = { learnerCannotListAll: learnerAdminBoundary.passed, otherLearnerDoesNotSeeOrder: !foreignOrders.value.some((order) => order.id === purchaseRow.id), adminCanList: (adminOrders.value.data ?? adminOrders.value).some((order) => order.id === purchaseRow.id) };
   result.checks.negativeBalance = { rejected: failedAdminDebit.passed, unchanged: afterFailedAdminDebit.totalBanhRan === beforeFailedAdminDebit.totalBanhRan };
   result.checks.freshSessionBalance = (await call("/market/currency/balance", "GET", undefined, tokens.a)).value.totalBanh === afterFailedAdminDebit.totalBanhRan;
 }

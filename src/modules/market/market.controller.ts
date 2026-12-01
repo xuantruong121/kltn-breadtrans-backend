@@ -19,6 +19,7 @@ import { AdjustCurrencyDto } from './dto/adjust-currency.dto';
 import {
   CreateMarketProductDto,
   UpdateMarketProductDto,
+  AdminMarketOrderQueryDto,
   AdminMarketProductQueryDto,
   AdminReviewOrderDto,
 } from './dto/admin-market-product.dto';
@@ -161,11 +162,8 @@ export class MarketController {
   @ApiBearerAuth()
   @Get('orders')
   @ApiOperation({ summary: '[Admin] Lấy toàn bộ danh sách đơn hàng đổi quà' })
-  getAllOrders(
-    @Query('status') status?: string,
-    @Query('search') search?: string,
-  ) {
-    return this.marketService.getAllOrders({ status, search });
+  getAllOrders(@Query() query: AdminMarketOrderQueryDto) {
+    return this.marketService.getAllOrders(query);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
