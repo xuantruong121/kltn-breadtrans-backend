@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { SupportService } from './support.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { NotificationsService } from '../notifications/notifications.service';
 
 describe('SupportService', () => {
@@ -138,7 +138,9 @@ describe('SupportService', () => {
       mockPrisma.supportConversation.findUnique.mockResolvedValue(
         mockConversation,
       );
-      mockPrisma.supportMessage.count.mockResolvedValue(1);
+      mockPrisma.supportMessage.count
+        .mockResolvedValueOnce(1) // total
+        .mockResolvedValueOnce(0); // older than the first one
       mockPrisma.supportMessage.findMany.mockResolvedValue([
         {
           id: 1,
@@ -156,10 +158,10 @@ describe('SupportService', () => {
 
       expect(result.data).toHaveLength(1);
       expect(result.total).toBe(1);
+      expect(result.hasMore).toBe(false);
       expect(mockPrisma.supportMessage.findMany).toHaveBeenCalledWith({
         where: { conversationId: 100 },
-        orderBy: { createdAt: 'asc' },
-        skip: 0,
+        orderBy: { id: 'desc' },
         take: 50,
       });
       expect(mockPrisma.supportMessage.updateMany).toHaveBeenCalledWith({
@@ -168,31 +170,45 @@ describe('SupportService', () => {
       });
     });
 
-    it('should paginate page 2 in ascending order without using cursor mode', async () => {
+    it('opens a long thread at its newest messages, oldest first, and says older ones exist', async () => {
       mockPrisma.supportConversation.findUnique.mockResolvedValue(
         mockConversation,
       );
-      mockPrisma.supportMessage.count.mockResolvedValue(120);
+      mockPrisma.supportMessage.count
+        .mockResolvedValueOnce(120) // total
+        .mockResolvedValueOnce(70); // older than the first one returned
+      // The query asks for id desc, so the newest come first and are reversed.
       mockPrisma.supportMessage.findMany.mockResolvedValue([
-        {
-          id: 51,
-          content: 'msg 51',
-          senderRole: 'STUDENT',
-          createdAt: new Date(),
-        },
+        { id: 120, content: 'newest', senderRole: 'ADMIN' },
+        { id: 119, content: 'before it', senderRole: 'STUDENT' },
       ]);
       mockPrisma.supportMessage.updateMany.mockResolvedValue({ count: 0 });
 
       const result = await service.getStudentMessages(10, 100, {
-        page: 2,
+        page: 1,
         limit: 50,
       });
 
-      expect(result.page).toBe(2);
-      expect(mockPrisma.supportMessage.findMany).toHaveBeenCalledWith({
+      expect(result.data.map((m: { id: number }) => m.id)).toEqual([119, 120]);
+      expect(result.hasMore).toBe(true);
+      expect(mockPrisma.supportMessage.count).toHaveBeenLastCalledWith({
+        where: { conversationId: 100, id: { lt: 119 } },
+      });
+    });
+
+    it('ignores page: every call without beforeId is the newest window', async () => {
+      mockPrisma.supportConversation.findUnique.mockResolvedValue(
+        mockConversation,
+      );
+      mockPrisma.supportMessage.count.mockResolvedValue(0);
+      mockPrisma.supportMessage.findMany.mockResolvedValue([]);
+      mockPrisma.supportMessage.updateMany.mockResolvedValue({ count: 0 });
+
+      await service.getStudentMessages(10, 100, { page: 3, limit: 50 });
+
+      expect(mockPrisma.supportMessage.findMany).toHaveBeenLastCalledWith({
         where: { conversationId: 100 },
-        orderBy: { createdAt: 'asc' },
-        skip: 50,
+        orderBy: { id: 'desc' },
         take: 50,
       });
     });
@@ -230,6 +246,75 @@ describe('SupportService', () => {
         take: 50,
       });
       expect(result.data).toHaveLength(2);
+    });
+  });
+
+  describe('getAdminMessages', () => {
+    it('opens at the newest messages and marks the learner messages read', async () => {
+      mockPrisma.supportConversation.findUnique.mockResolvedValue(
+        mockConversation,
+      );
+      mockPrisma.supportMessage.count
+        .mockResolvedValueOnce(300) // total
+        .mockResolvedValueOnce(250); // older than the first one returned
+      mockPrisma.supportMessage.findMany.mockResolvedValue([
+        { id: 300, content: 'newest', senderRole: 'STUDENT' },
+        { id: 299, content: 'before it', senderRole: 'ADMIN' },
+      ]);
+      mockPrisma.supportMessage.updateMany.mockResolvedValue({ count: 1 });
+
+      const result = await service.getAdminMessages(100, {
+        page: 1,
+        limit: 100,
+      });
+
+      expect(mockPrisma.supportMessage.findMany).toHaveBeenCalledWith({
+        where: { conversationId: 100 },
+        orderBy: { id: 'desc' },
+        take: 100,
+      });
+      expect(result.data.map((m: { id: number }) => m.id)).toEqual([299, 300]);
+      expect(result.hasMore).toBe(true);
+      expect(result.total).toBe(300);
+      expect(mockPrisma.supportMessage.updateMany).toHaveBeenCalledWith({
+        where: { conversationId: 100, senderRole: 'STUDENT', isRead: false },
+        data: { isRead: true },
+      });
+    });
+
+    it('walks back with beforeId and reports when nothing older is left', async () => {
+      mockPrisma.supportConversation.findUnique.mockResolvedValue(
+        mockConversation,
+      );
+      mockPrisma.supportMessage.count
+        .mockResolvedValueOnce(300)
+        .mockResolvedValueOnce(0);
+      mockPrisma.supportMessage.findMany.mockResolvedValue([
+        { id: 2, content: 'second', senderRole: 'STUDENT' },
+        { id: 1, content: 'first', senderRole: 'ADMIN' },
+      ]);
+      mockPrisma.supportMessage.updateMany.mockResolvedValue({ count: 0 });
+
+      const result = await service.getAdminMessages(100, {
+        page: 1,
+        limit: 50,
+        beforeId: 3,
+      });
+
+      expect(mockPrisma.supportMessage.findMany).toHaveBeenCalledWith({
+        where: { conversationId: 100, id: { lt: 3 } },
+        orderBy: { id: 'desc' },
+        take: 50,
+      });
+      expect(result.data.map((m: { id: number }) => m.id)).toEqual([1, 2]);
+      expect(result.hasMore).toBe(false);
+    });
+
+    it('is 404 for a conversation that does not exist', async () => {
+      mockPrisma.supportConversation.findUnique.mockResolvedValue(null);
+      await expect(
+        service.getAdminMessages(999, { page: 1, limit: 50 }),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 

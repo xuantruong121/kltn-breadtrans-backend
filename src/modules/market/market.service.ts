@@ -544,7 +544,12 @@ export class MarketService {
   }
 
   // Admin APIs
-  async getAllOrders(filter?: { status?: string; search?: string }) {
+  async getAllOrders(filter?: {
+    status?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+  }) {
     const where: any = {};
     if (filter?.status && filter.status !== 'all') {
       where.status = filter.status;
@@ -559,25 +564,64 @@ export class MarketService {
       ];
     }
 
-    const orders = await this.prisma.marketOrder.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      include: {
-        user: {
-          select: {
-            id: true,
-            email: true,
-            profile: true,
-          },
-        },
-        physicalRedemptions: true,
-      },
-    });
+    const page = Math.max(1, Math.floor(Number(filter?.page)) || 1);
+    const limit = Math.min(
+      100,
+      Math.max(1, Math.floor(Number(filter?.limit)) || 20),
+    );
 
-    return orders.map((ord) => ({
-      ...ord,
-      reason: (ord.bankSnapshot as any)?.reason || null,
-    }));
+    // The counts ignore the status and search filters: they feed the page's
+    // summary cards and tab badge, which must not move when a filter changes.
+    const [total, orders, byStatus] = await Promise.all([
+      this.prisma.marketOrder.count({ where }),
+      this.prisma.marketOrder.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * limit,
+        take: limit,
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              profile: true,
+            },
+          },
+          physicalRedemptions: true,
+        },
+      }),
+      this.prisma.marketOrder.groupBy({
+        by: ['status'],
+        _count: { _all: true },
+      }),
+    ]);
+
+    const counts: Record<string, number> = {
+      all: 0,
+      pending: 0,
+      approved: 0,
+      completed: 0,
+      rejected: 0,
+      refunded: 0,
+    };
+    for (const row of byStatus) {
+      counts[row.status] = row._count._all;
+      counts.all += row._count._all;
+    }
+
+    return {
+      data: orders.map((ord) => ({
+        ...ord,
+        reason: (ord.bankSnapshot as any)?.reason || null,
+      })),
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit) || 1,
+        counts,
+      },
+    };
   }
 
   async reviewOrder(
@@ -855,6 +899,62 @@ export class MarketService {
     };
   }
 
+  /**
+   * The happy end of an approved order: the gift reached the learner. Only an
+   * 'approved' order can be closed this way, and the CAS makes a double click
+   * a no-op. 'completed' can still be turned into 'refunded' afterwards by
+   * markFulfillmentFailed (a gift reported lost after delivery).
+   */
+  async markDelivered(orderId: number, adminName: string) {
+    const order = await this.prisma.marketOrder.findUnique({
+      where: { id: orderId },
+    });
+    if (!order) {
+      throw new NotFoundException(`Không tìm thấy đơn hàng #${orderId}.`);
+    }
+    if (order.status !== 'approved') {
+      throw new BadRequestException(
+        `Chỉ có thể chốt giao xong cho đơn đã duyệt (trạng thái hiện tại: ${order.status})`,
+      );
+    }
+
+    const updatedOrder = await this.prisma.$transaction(async (tx) => {
+      const casResult = await tx.marketOrder.updateMany({
+        where: { id: orderId, status: 'approved' },
+        data: { status: 'completed' },
+      });
+      if (casResult.count === 0) {
+        throw new ConflictException(
+          'Đơn đổi quà đã được xử lý, vui lòng tải lại trang.',
+        );
+      }
+      await tx.marketPhysicalRedemption.updateMany({
+        where: {
+          orderId,
+          status: { in: ['PENDING', 'PROCESSING', 'SHIPPED'] },
+        },
+        data: { status: 'DELIVERED' },
+      });
+      return (await tx.marketOrder.findUnique({ where: { id: orderId } }))!;
+    });
+
+    this.eventsGateway.sendOrderReviewUpdate(order.userId, {
+      orderId: order.id,
+      status: 'completed',
+      totalBanh: order.totalBanh,
+      reviewerName: adminName,
+    });
+    await this.notifyLearner(order.userId, {
+      title: 'Quà của bạn đã được giao',
+      body: 'Đơn đổi quà của bạn đã hoàn tất.',
+    });
+
+    return {
+      ...updatedOrder,
+      reason: (updatedOrder.bankSnapshot as any)?.reason || null,
+    };
+  }
+
   /** The order is already settled, so a failed notification only gets logged. */
   private async notifyLearner(
     userId: number,
@@ -900,10 +1000,12 @@ export class MarketService {
     }
 
     const page = Math.max(1, Number(query.page) || 1);
-    const limit = Math.min(100, Math.max(1, Number(query.limit) || 50));
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
     const skip = (page - 1) * limit;
 
-    const [total, products] = await Promise.all([
+    // catalogTotal and catalogActive ignore the filters: they feed the page's
+    // summary card and tab badge, which must not move when a filter changes.
+    const [total, products, catalogTotal, catalogActive] = await Promise.all([
       this.prisma.marketProduct.count({ where }),
       this.prisma.marketProduct.findMany({
         where,
@@ -911,6 +1013,8 @@ export class MarketService {
         skip,
         take: limit,
       }),
+      this.prisma.marketProduct.count(),
+      this.prisma.marketProduct.count({ where: { isActive: true } }),
     ]);
 
     return {
@@ -923,6 +1027,8 @@ export class MarketService {
         page,
         limit,
         totalPages: Math.ceil(total / limit) || 1,
+        catalogTotal,
+        catalogActive,
       },
     };
   }

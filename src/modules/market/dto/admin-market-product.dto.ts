@@ -198,12 +198,43 @@ export class AdminMarketProductQueryDto {
   @IsOptional()
   page?: number = 1;
 
-  @ApiPropertyOptional({ description: 'Số bản ghi trên trang', default: 50 })
+  @ApiPropertyOptional({ description: 'Số bản ghi trên trang', default: 20 })
   @Type(() => Number)
   @IsInt()
   @Min(1)
   @IsOptional()
-  limit?: number = 50;
+  limit?: number = 20;
+}
+
+export class AdminMarketOrderQueryDto {
+  @ApiPropertyOptional({
+    description:
+      'Lọc theo trạng thái đơn: pending, approved, completed, rejected, refunded, all',
+  })
+  @IsString()
+  @IsOptional()
+  status?: string;
+
+  @ApiPropertyOptional({
+    description: 'Tìm theo mã đơn, tên học viên hoặc email',
+  })
+  @IsString()
+  @IsOptional()
+  search?: string;
+
+  @ApiPropertyOptional({ description: 'Trang hiện tại', default: 1 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  page?: number = 1;
+
+  @ApiPropertyOptional({ description: 'Số đơn trên trang', default: 20 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  limit?: number = 20;
 }
 
 export class AdminReviewOrderDto {

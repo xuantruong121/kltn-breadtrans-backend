@@ -47,6 +47,8 @@ const mockPrismaService = {
   marketOrder: {
     findUnique: jest.fn(),
     findMany: jest.fn(),
+    count: jest.fn(),
+    groupBy: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
     updateMany: jest.fn(),
@@ -876,6 +878,85 @@ describe('MarketService', () => {
     });
   });
 
+  describe('markDelivered — approved order closes as completed', () => {
+    const approvedOrder = {
+      id: 43,
+      userId: 7,
+      status: 'approved',
+      totalBanh: 80,
+      items: [{ productId: 1, quantity: 1 }],
+      studentName: 'Học viên',
+    };
+
+    it.each(['pending', 'rejected', 'refunded', 'completed'])(
+      'refuses an order that is %s',
+      async (status) => {
+        mockPrismaService.marketOrder.findUnique.mockResolvedValue({
+          ...approvedOrder,
+          status,
+        });
+        mockPrismaService.$transaction.mockClear();
+
+        await expect(
+          service.markDelivered(43, 'admin@x.com'),
+        ).rejects.toThrow();
+        expect(mockPrismaService.$transaction).not.toHaveBeenCalled();
+      },
+    );
+
+    it('sets completed with a CAS on approved and marks the shipment delivered, without touching Bánh Mì or stock', async () => {
+      mockPrismaService.marketOrder.findUnique.mockResolvedValueOnce(
+        approvedOrder,
+      );
+      const tx: any = {
+        marketOrder: {
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          findUnique: jest
+            .fn()
+            .mockResolvedValue({ ...approvedOrder, status: 'completed' }),
+        },
+        marketProduct: { updateMany: jest.fn() },
+        marketPhysicalRedemption: {
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
+      };
+      mockPrismaService.$transaction.mockImplementation((cb: any) => cb(tx));
+      mockGamificationService.awardBanh.mockClear();
+
+      const result = await service.markDelivered(43, 'admin@x.com');
+
+      expect(tx.marketOrder.updateMany).toHaveBeenCalledWith({
+        where: { id: 43, status: 'approved' },
+        data: { status: 'completed' },
+      });
+      expect(tx.marketPhysicalRedemption.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { status: 'DELIVERED' } }),
+      );
+      expect(mockGamificationService.awardBanh).not.toHaveBeenCalled();
+      expect(tx.marketProduct.updateMany).not.toHaveBeenCalled();
+      expect(result.status).toBe('completed');
+    });
+
+    it('a lost race (CAS count 0) is a conflict, not a second write', async () => {
+      mockPrismaService.marketOrder.findUnique.mockResolvedValueOnce(
+        approvedOrder,
+      );
+      const tx: any = {
+        marketOrder: {
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+          findUnique: jest.fn(),
+        },
+        marketPhysicalRedemption: { updateMany: jest.fn() },
+      };
+      mockPrismaService.$transaction.mockImplementation((cb: any) => cb(tx));
+
+      await expect(service.markDelivered(43, 'admin@x.com')).rejects.toThrow(
+        'đã được xử lý',
+      );
+      expect(tx.marketPhysicalRedemption.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe('adjustCurrency — idempotent Admin adjustment', () => {
     const dto = {
       userId: 9,
@@ -1236,6 +1317,107 @@ describe('MarketService', () => {
         expect(result.data).toHaveLength(1);
         expect(result.data[0].available).toBe(true);
         expect(result.meta.total).toBe(1);
+      });
+
+      it('pages 20 at a time by default and reports unfiltered totals for the summary card', async () => {
+        mockPrismaService.marketProduct.count
+          .mockResolvedValueOnce(45) // filtered total
+          .mockResolvedValueOnce(45) // whole catalog
+          .mockResolvedValueOnce(40); // whole catalog, active
+        mockPrismaService.marketProduct.findMany.mockResolvedValue([]);
+
+        const result = await service.adminGetProducts({ page: 3 });
+
+        expect(mockPrismaService.marketProduct.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({ skip: 40, take: 20 }),
+        );
+        expect(result.meta).toEqual({
+          total: 45,
+          page: 3,
+          limit: 20,
+          totalPages: 3,
+          catalogTotal: 45,
+          catalogActive: 40,
+        });
+      });
+    });
+
+    describe('getAllOrders — paginated', () => {
+      beforeEach(() => {
+        mockPrismaService.marketOrder.count.mockReset();
+        mockPrismaService.marketOrder.findMany.mockReset();
+        mockPrismaService.marketOrder.groupBy.mockReset();
+      });
+
+      it('takes 20 per page, newest first with id as tie-break, and counts every status', async () => {
+        mockPrismaService.marketOrder.count.mockResolvedValue(47);
+        mockPrismaService.marketOrder.findMany.mockResolvedValue([
+          { id: 9, status: 'pending', bankSnapshot: null },
+        ]);
+        mockPrismaService.marketOrder.groupBy.mockResolvedValue([
+          { status: 'pending', _count: { _all: 3 } },
+          { status: 'approved', _count: { _all: 40 } },
+          { status: 'rejected', _count: { _all: 4 } },
+        ]);
+
+        const result = await service.getAllOrders({ page: 2 });
+
+        expect(mockPrismaService.marketOrder.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            skip: 20,
+            take: 20,
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          }),
+        );
+        expect(result.data).toHaveLength(1);
+        expect(result.meta).toEqual({
+          total: 47,
+          page: 2,
+          limit: 20,
+          totalPages: 3,
+          counts: {
+            all: 47,
+            pending: 3,
+            approved: 40,
+            completed: 0,
+            rejected: 4,
+            refunded: 0,
+          },
+        });
+        // The counts are over every order, not over the filter.
+        expect(mockPrismaService.marketOrder.groupBy).toHaveBeenCalledWith(
+          expect.not.objectContaining({ where: expect.anything() }),
+        );
+      });
+
+      it('applies the status filter to the page and the total but not to the counts', async () => {
+        mockPrismaService.marketOrder.count.mockResolvedValue(3);
+        mockPrismaService.marketOrder.findMany.mockResolvedValue([]);
+        mockPrismaService.marketOrder.groupBy.mockResolvedValue([
+          { status: 'pending', _count: { _all: 3 } },
+          { status: 'approved', _count: { _all: 40 } },
+        ]);
+
+        const result = await service.getAllOrders({ status: 'pending' });
+
+        expect(mockPrismaService.marketOrder.count).toHaveBeenCalledWith({
+          where: { status: 'pending' },
+        });
+        expect(result.meta.total).toBe(3);
+        expect(result.meta.counts.all).toBe(43);
+      });
+
+      it('clamps a hostile page and limit', async () => {
+        mockPrismaService.marketOrder.count.mockResolvedValue(0);
+        mockPrismaService.marketOrder.findMany.mockResolvedValue([]);
+        mockPrismaService.marketOrder.groupBy.mockResolvedValue([]);
+
+        const result = await service.getAllOrders({ page: -4, limit: 100000 });
+
+        expect(mockPrismaService.marketOrder.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({ skip: 0, take: 100 }),
+        );
+        expect(result.meta.totalPages).toBe(1);
       });
     });
 

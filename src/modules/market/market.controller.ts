@@ -19,6 +19,7 @@ import { AdjustCurrencyDto } from './dto/adjust-currency.dto';
 import {
   CreateMarketProductDto,
   UpdateMarketProductDto,
+  AdminMarketOrderQueryDto,
   AdminMarketProductQueryDto,
   AdminReviewOrderDto,
 } from './dto/admin-market-product.dto';
@@ -161,11 +162,8 @@ export class MarketController {
   @ApiBearerAuth()
   @Get('orders')
   @ApiOperation({ summary: '[Admin] Lấy toàn bộ danh sách đơn hàng đổi quà' })
-  getAllOrders(
-    @Query('status') status?: string,
-    @Query('search') search?: string,
-  ) {
-    return this.marketService.getAllOrders({ status, search });
+  getAllOrders(@Query() query: AdminMarketOrderQueryDto) {
+    return this.marketService.getAllOrders(query);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -193,6 +191,17 @@ export class MarketController {
   @ApiOperation({ summary: '[Admin] Cộng/trừ Bánh Mì thủ công cho học viên' })
   adjustCurrency(@Body() dto: AdjustCurrencyDto, @Request() req: any) {
     return this.marketService.adjustCurrency(dto, req.user.email || 'Admin');
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN)
+  @ApiBearerAuth()
+  @Patch('orders/:id/mark-delivered')
+  @ApiOperation({
+    summary: '[Admin] Chốt một đơn ĐÃ DUYỆT là đã giao xong (trạng thái cuối)',
+  })
+  markDelivered(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
+    return this.marketService.markDelivered(id, req.user.email || 'Admin');
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

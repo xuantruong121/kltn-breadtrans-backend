@@ -41,10 +41,16 @@ export class PromoCodeAdminController {
   constructor(private readonly promoCodes: PromoCodeAdminService) {}
 
   @Get()
-  @ApiOperation({ summary: 'List promo codes with their usage' })
-  @ApiResponse({ status: HttpStatus.OK, type: [PromoCodeAdminDto] })
-  list(@Query() query: PromoCodeQueryDto): Promise<PromoCodeAdminDto[]> {
-    return this.promoCodes.list(query.source);
+  @ApiOperation({
+    summary: 'List promo codes with their usage, one page at a time',
+  })
+  @ApiResponse({
+    status: HttpStatus.OK,
+    description:
+      '{ data: PromoCodeAdminDto[], meta: { total, page, limit, totalPages } }',
+  })
+  list(@Query() query: PromoCodeQueryDto) {
+    return this.promoCodes.list(query.source, query.page, query.limit);
   }
 
   @Post()

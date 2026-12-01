@@ -173,49 +173,8 @@ export class SupportService {
       );
     }
 
-    const page = Math.max(1, query.page || 1);
-    const limit = Math.min(100, Math.max(1, query.limit || 50));
-    const beforeId = query.beforeId ? Number(query.beforeId) : undefined;
-
-    let messages: any[] = [];
-    let hasMore = false;
-    let total = 0;
-
-    if (beforeId !== undefined) {
-      const whereClause: any = { conversationId, id: { lt: beforeId } };
-
-      const [totalCount, fetchedDesc] = await Promise.all([
-        this.db.supportMessage.count({ where: { conversationId } }),
-        this.db.supportMessage.findMany({
-          where: whereClause,
-          orderBy: { id: 'desc' },
-          take: limit,
-        }),
-      ]);
-      total = totalCount;
-      messages = fetchedDesc.reverse();
-      const oldestId = messages.length > 0 ? messages[0].id : null;
-      if (oldestId) {
-        const olderCount = await this.db.supportMessage.count({
-          where: { conversationId, id: { lt: oldestId } },
-        });
-        hasMore = olderCount > 0;
-      }
-    } else {
-      const skip = (page - 1) * limit;
-      const [totalCount, legacyMessages] = await Promise.all([
-        this.db.supportMessage.count({ where: { conversationId } }),
-        this.db.supportMessage.findMany({
-          where: { conversationId },
-          orderBy: { createdAt: 'asc' },
-          skip,
-          take: limit,
-        }),
-      ]);
-      total = totalCount;
-      messages = legacyMessages;
-      hasMore = skip + messages.length < total;
-    }
+    const { messages, total, hasMore, page, limit } =
+      await this.loadMessagePage(conversationId, query);
 
     // Mark admin messages as read
     await this.db.supportMessage.updateMany({
@@ -240,6 +199,43 @@ export class SupportService {
       mode: conversation.mode,
       hasMore,
     };
+  }
+
+  /**
+   * One page of a conversation, oldest first inside the page. Without
+   * `beforeId` it is the newest `limit` messages (a long thread opens at its
+   * end); with `beforeId` it is the `limit` messages just before that id, which
+   * is how a client walks back through older ones. `hasMore` always means
+   * "there are older messages". It used to take page 1 of an ascending list,
+   * so a thread longer than one page never showed its newest messages.
+   */
+  private async loadMessagePage(
+    conversationId: number,
+    query: SupportQueryDto,
+  ) {
+    const page = Math.max(1, query.page || 1);
+    const limit = Math.min(100, Math.max(1, query.limit || 50));
+    const beforeId = query.beforeId ? Number(query.beforeId) : undefined;
+
+    const [total, fetchedDesc] = await Promise.all([
+      this.db.supportMessage.count({ where: { conversationId } }),
+      this.db.supportMessage.findMany({
+        where:
+          beforeId !== undefined
+            ? { conversationId, id: { lt: beforeId } }
+            : { conversationId },
+        orderBy: { id: 'desc' },
+        take: limit,
+      }),
+    ]);
+    const messages: any[] = fetchedDesc.reverse();
+    const oldestId = messages.length > 0 ? messages[0].id : null;
+    const hasMore = oldestId
+      ? (await this.db.supportMessage.count({
+          where: { conversationId, id: { lt: oldestId } },
+        })) > 0
+      : false;
+    return { messages, total, hasMore, page, limit };
   }
 
   async getStudentUnreadCount(studentId: number) {
@@ -670,49 +666,8 @@ export class SupportService {
       throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
     }
 
-    const page = Math.max(1, query.page || 1);
-    const limit = Math.min(100, Math.max(1, query.limit || 50));
-    const beforeId = query.beforeId ? Number(query.beforeId) : undefined;
-
-    let messages: any[] = [];
-    let hasMore = false;
-    let total = 0;
-
-    if (beforeId !== undefined) {
-      const whereClause: any = { conversationId, id: { lt: beforeId } };
-
-      const [totalCount, fetchedDesc] = await Promise.all([
-        this.db.supportMessage.count({ where: { conversationId } }),
-        this.db.supportMessage.findMany({
-          where: whereClause,
-          orderBy: { id: 'desc' },
-          take: limit,
-        }),
-      ]);
-      total = totalCount;
-      messages = fetchedDesc.reverse();
-      const oldestId = messages.length > 0 ? messages[0].id : null;
-      if (oldestId) {
-        const olderCount = await this.db.supportMessage.count({
-          where: { conversationId, id: { lt: oldestId } },
-        });
-        hasMore = olderCount > 0;
-      }
-    } else {
-      const skip = (page - 1) * limit;
-      const [totalCount, legacyMessages] = await Promise.all([
-        this.db.supportMessage.count({ where: { conversationId } }),
-        this.db.supportMessage.findMany({
-          where: { conversationId },
-          orderBy: { createdAt: 'asc' },
-          skip,
-          take: limit,
-        }),
-      ]);
-      total = totalCount;
-      messages = legacyMessages;
-      hasMore = skip + messages.length < total;
-    }
+    const { messages, total, hasMore, page, limit } =
+      await this.loadMessagePage(conversationId, query);
 
     // Mark student messages as read by admin
     await this.db.supportMessage.updateMany({
