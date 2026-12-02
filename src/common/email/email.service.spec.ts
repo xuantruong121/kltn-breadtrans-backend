@@ -29,6 +29,17 @@ describe('EmailService test domains', () => {
     expect(sendMail).not.toHaveBeenCalled();
   });
 
+  it('gives the SMTP connection a short timeout instead of the 2 minute default', () => {
+    new EmailService();
+    expect(nodemailer.createTransport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        connectionTimeout: 10_000,
+        greetingTimeout: 10_000,
+        socketTimeout: 20_000,
+      }),
+    );
+  });
+
   it('still sends to a real address', async () => {
     await new EmailService().sendPlanExpiryReminder(
       'learner@gmail.com',
