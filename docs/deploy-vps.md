@@ -270,6 +270,7 @@ Kiểm tra bên ngoài (02/12/2026): `/api/health` trả 200 với chứng chỉ
 
 - `postgres-backup` chạy `pg_dump -Fc` mỗi ngày 00:01 giờ Việt Nam, kiểm tra bằng `pg_restore -l`, giữ 14 ngày, ghi vào `db-backups/` (ngoài thể tích dữ liệu Postgres).
 - 00:02 tác vụ trong `api` chép bản mới lên bucket sao lưu R2 (riêng, không công khai).
+- **Thư mục trên R2:** VPS để trống `R2_BACKUP_PREFIX` nên ghi vào `database-backups/`; máy phát triển đặt `R2_BACKUP_PREFIX=database-backups-dev`. Trước 02/12/2026 hai bên ghi chung một thư mục, tên tệp chỉ khác nhau đến từng giây nên có thể đè nhau. Muốn diễn tập khôi phục bản **production** từ máy phát triển: `R2_BACKUP_PREFIX=database-backups npm run db:restore:drill:r2`.
 - **Thử khôi phục thật** (làm một lần ngay sau khi triển khai, rồi định kỳ): khôi phục bản sao lưu mới nhất vào một cơ sở dữ liệu tạm tên khác và so số dòng:
 
 ```bash

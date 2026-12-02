@@ -11,9 +11,12 @@ import { createHash } from 'crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join, resolve } from 'path';
 import { GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
+import { requireBackupKeyPrefix } from '../src/jobs/backup-prefix.logic';
 import { DatabaseBackupR2SyncService } from '../src/jobs/database-backup-r2-sync.service';
 
-const PREFIX = 'database-backups/automatic/';
+// Drills this environment's own folder. To drill the production backups from a
+// development machine: R2_BACKUP_PREFIX=database-backups npm run db:restore:drill:r2
+const PREFIX = `${requireBackupKeyPrefix()}/automatic/`;
 const CONTAINER = process.env.BACKUP_CONTAINER || 'kltn-postgres-backup';
 
 async function main() {

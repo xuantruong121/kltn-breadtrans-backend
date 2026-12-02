@@ -109,8 +109,14 @@ for compatibility.
 
 ## Private R2 layout
 
+The top folder is `R2_BACKUP_PREFIX` (default `database-backups`, used by
+production). A development machine sets `database-backups-dev`, so that two
+environments dumping `kltn_db` at 00:01 can never overwrite or prune each
+other's objects. An invalid value refuses the upload; it never falls back to
+the default. Rules: `src/jobs/backup-prefix.logic.ts`.
+
 ```
-database-backups/
+<R2_BACKUP_PREFIX>/
 ├── automatic/YYYY/MM/DD/
 ├── protected/baseline/<checkpoint>/
 ├── protected/pre-recovery/<checkpoint>/
