@@ -42,6 +42,7 @@ import {
   HeadObjectCommand,
   GetObjectCommand,
 } from '@aws-sdk/client-s3';
+import { requireBackupKeyPrefix } from '../src/jobs/backup-prefix.logic';
 
 function arg(name: string, fallback?: string) {
   const index = process.argv.indexOf(`--${name}`);
@@ -106,7 +107,7 @@ const client = new S3Client({
   credentials: { accessKeyId, secretAccessKey },
 });
 
-/** database-backups/<class-dir>/<checkpoint>/YYYY/MM/DD/<file> */
+/** <R2_BACKUP_PREFIX>/<class-dir>/<checkpoint>/YYYY/MM/DD/<file> */
 function remoteKeyFor(file: string) {
   const now = new Date();
   const y = now.getUTCFullYear();
@@ -120,7 +121,7 @@ function remoteKeyFor(file: string) {
         : backupClass === 'PROTECTED_HANDOFF'
           ? `protected/handoff/${checkpoint}`
           : `protected/baseline/${checkpoint}`;
-  return `database-backups/${classDir}/${basename(file)}`;
+  return `${requireBackupKeyPrefix()}/${classDir}/${basename(file)}`;
 }
 
 function sha256(buffer: Buffer) {

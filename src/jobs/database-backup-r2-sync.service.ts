@@ -18,6 +18,7 @@ import {
   unlinkSync,
 } from 'fs';
 import { basename, join, dirname } from 'path';
+import { backupKeyPrefix, requireBackupKeyPrefix } from './backup-prefix.logic';
 
 export interface SyncResult {
   synced: string[];
@@ -80,6 +81,13 @@ export class DatabaseBackupR2SyncService {
     if (bucket === process.env.R2_BUCKET_NAME) {
       this.logger.error(
         'REFUSING R2 BACKUP: R2_BACKUP_BUCKET_NAME equals public R2_BUCKET_NAME. Database dumps must never go to public media bucket.',
+      );
+      return null;
+    }
+
+    if (!backupKeyPrefix()) {
+      this.logger.error(
+        'REFUSING R2 BACKUP: R2_BACKUP_PREFIX is not a valid key prefix.',
       );
       return null;
     }
@@ -264,18 +272,19 @@ export class DatabaseBackupR2SyncService {
     checkpoint: string,
     fileDate = new Date(),
   ): string {
+    const prefix = requireBackupKeyPrefix();
     if (backupClass === 'AUTOMATIC') {
       const y = fileDate.getUTCFullYear();
       const m = String(fileDate.getUTCMonth() + 1).padStart(2, '0');
       const d = String(fileDate.getUTCDate()).padStart(2, '0');
-      return `database-backups/automatic/${y}/${m}/${d}/${basename(fileName)}`;
+      return `${prefix}/automatic/${y}/${m}/${d}/${basename(fileName)}`;
     }
     if (backupClass === 'MANUAL') {
       const y = fileDate.getUTCFullYear();
       const m = String(fileDate.getUTCMonth() + 1).padStart(2, '0');
       const d = String(fileDate.getUTCDate()).padStart(2, '0');
       // Outside automatic/, so the retention prune never reaches it.
-      return `database-backups/manual/${y}/${m}/${d}/${basename(fileName)}`;
+      return `${prefix}/manual/${y}/${m}/${d}/${basename(fileName)}`;
     }
 
     const subDir =
@@ -285,7 +294,7 @@ export class DatabaseBackupR2SyncService {
           ? `protected/handoff/${checkpoint}`
           : `protected/baseline/${checkpoint}`;
 
-    return `database-backups/${subDir}/${basename(fileName)}`;
+    return `${prefix}/${subDir}/${basename(fileName)}`;
   }
 
   calculateSha256(buffer: Buffer): string {
@@ -516,7 +525,7 @@ export class DatabaseBackupR2SyncService {
       const list = await client.send(
         new ListObjectsV2Command({
           Bucket: bucket,
-          Prefix: 'database-backups/automatic/',
+          Prefix: `${requireBackupKeyPrefix()}/automatic/`,
           ContinuationToken: continuationToken,
         }),
       );

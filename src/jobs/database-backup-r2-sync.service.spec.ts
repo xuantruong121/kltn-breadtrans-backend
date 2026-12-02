@@ -259,4 +259,49 @@ describe('DatabaseBackupR2SyncService', () => {
       ]);
     });
   });
+
+  describe('R2_BACKUP_PREFIX (development machine writes its own folder)', () => {
+    const date = new Date(Date.UTC(2026, 11, 2, 12, 0, 0));
+
+    it('puts all four kinds of key under the configured prefix', () => {
+      process.env.R2_BACKUP_PREFIX = 'database-backups-dev';
+      const keys = [
+        ['AUTOMATIC', 'scheduled', 'automatic/2026/12/02'],
+        ['MANUAL', 'labelled', 'manual/2026/12/02'],
+        ['PROTECTED_HANDOFF', 'handoff', 'protected/handoff/handoff'],
+        ['PROTECTED_BASELINE', 'baseline', 'protected/baseline/baseline'],
+      ].map(([backupClass, checkpoint, folder]) => ({
+        key: service.computeRemoteKey('x.dump', backupClass, checkpoint, date),
+        folder,
+      }));
+      for (const { key, folder } of keys) {
+        expect(key).toBe(`database-backups-dev/${folder}/x.dump`);
+      }
+    });
+
+    it('prunes only its own automatic folder', async () => {
+      process.env.R2_BACKUP_PREFIX = 'database-backups-dev';
+      const send = jest.fn().mockResolvedValue({ Contents: [] });
+      await service.pruneRemoteAutomaticBackups(
+        { send } as never,
+        'test-bucket',
+        14,
+      );
+      expect(send.mock.calls[0][0].input.Prefix).toBe(
+        'database-backups-dev/automatic/',
+      );
+    });
+
+    it('refuses to build a client for a prefix that is not valid', () => {
+      process.env.R2_BACKUP_BUCKET_NAME = 'test-backup';
+      process.env.R2_BACKUP_ENDPOINT = 'https://acc.r2.cloudflarestorage.com';
+      process.env.R2_BACKUP_ACCESS_KEY_ID = 'id';
+      process.env.R2_BACKUP_SECRET_ACCESS_KEY = 'secret';
+      process.env.R2_BUCKET_NAME = 'media';
+      process.env.R2_BACKUP_PREFIX = '';
+      expect(service.getClient()).not.toBeNull();
+      process.env.R2_BACKUP_PREFIX = 'has space';
+      expect(service.getClient()).toBeNull();
+    });
+  });
 });

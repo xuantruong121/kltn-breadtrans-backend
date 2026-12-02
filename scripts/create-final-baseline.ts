@@ -34,6 +34,7 @@ import {
   GetObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { requireBackupKeyPrefix } from '../src/jobs/backup-prefix.logic';
 
 const LIVE_CONTAINER = 'kltn-postgres';
 const LIVE_DB = 'kltn_db';
@@ -402,7 +403,7 @@ async function main() {
     credentials: { accessKeyId, secretAccessKey },
   });
   const datePrefix = `${stamp.slice(0, 4)}/${stamp.slice(4, 6)}/${stamp.slice(6, 8)}`;
-  const prefix = `database-backups/protected/baseline/${datePrefix}`;
+  const prefix = `${requireBackupKeyPrefix()}/protected/baseline/${datePrefix}`;
   const uploads = [
     { file: DUMP, type: 'application/octet-stream' },
     { file: GLOBALS, type: 'application/sql' },
