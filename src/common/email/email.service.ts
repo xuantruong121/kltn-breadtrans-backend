@@ -33,6 +33,12 @@ export class EmailService {
             port,
             secure: port === 465,
             auth: { user, pass },
+            // nodemailer waits 2 minutes to connect by default, and the
+            // password-reset request awaits the send, so a blocked port left the
+            // learner on a spinner. Fail in seconds and let the caller log it.
+            connectionTimeout: 10_000,
+            greetingTimeout: 10_000,
+            socketTimeout: 20_000,
           })
         : null;
   }

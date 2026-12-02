@@ -5,7 +5,7 @@ Tài liệu này mô tả cách đưa backend, cơ sở dữ liệu, Redis và w
 ## 0. Kiến trúc
 
 ```
-Trình duyệt ──https──> Vercel (giao diện Next.js, tên miền www hoặc *.vercel.app)
+Trình duyệt ──https──> Vercel (giao diện Next.js, tên miền breadtrans.com hoặc *.vercel.app)
                          │  /api/*  được Next.js chuyển tiếp (rewrite) sang API_ORIGIN
                          ▼
                     VPS: Caddy :80/:443 ──> api :3000 ──> postgres (kltn_db)
@@ -253,7 +253,18 @@ Trình duyệt gọi `/api` cùng nguồn gốc với giao diện; Next.js chuy�
 
 **PayOS** (bảng điều khiển PayOS): URL webhook là `https://<API_HOST>/api/payments/payos/webhook`.
 
-**Khi có tên miền:** thêm bản ghi A `api` trỏ về IP VPS; đổi `API_HOST`, `GOOGLE_CALLBACK_URL` (cả trên Google Console), URL webhook PayOS, `API_ORIGIN` và `NEXT_PUBLIC_SOCKET_URL` trên Vercel; `docker compose ... up -d` lại; Caddy tự xin chứng chỉ mới.
+**Tên miền `breadtrans.com` (nối ngày 02/12/2026):** web là `https://breadtrans.com` (`www` chuyển hướng 307 về tên gốc), API là `https://api.breadtrans.com`. Các bước đã làm, theo thứ tự:
+
+1. Cloudflare DNS: bản ghi `A api` trỏ về IP VPS, CNAME cho `@` và `www` theo giá trị Vercel hiển thị. **Cả ba đều "DNS only" (đám mây xám).** Không bật proxy: với `api` proxy làm hỏng cookie và websocket, với web thì Vercel đã có CDN và chứng chỉ riêng. Cảnh báo "Proxying is required" của Cloudflare bỏ qua được.
+2. Vercel → Settings → Domains: thêm `breadtrans.com`, thêm `www.breadtrans.com` và chọn chuyển hướng về tên gốc.
+3. Google Cloud Console: thêm `https://breadtrans.com` vào *Authorized JavaScript origins* và `https://api.breadtrans.com/auth/google/callback` vào *Authorized redirect URIs*. Thêm trước, xoá địa chỉ cũ sau.
+4. `.env.production` trên VPS: `API_HOST=api.breadtrans.com`, `FRONTEND_URL=https://breadtrans.com`, `CORS_ORIGIN=https://breadtrans.com,https://<dự án>.vercel.app` (giữ địa chỉ Vercel để lùi được), `GOOGLE_CALLBACK_URL=https://api.breadtrans.com/auth/google/callback`. Rồi `up -d caddy api speaking-worker`; Caddy xin chứng chỉ trong 10–60 giây. Không cần `--build`, không đụng Postgres hay Redis.
+5. Vercel: `API_ORIGIN` và `NEXT_PUBLIC_SOCKET_URL` đổi sang `https://api.breadtrans.com`, rồi Redeploy (biến `NEXT_PUBLIC_*` nhúng lúc build).
+6. PayOS: URL webhook đổi sang `https://api.breadtrans.com/api/payments/payos/webhook`.
+
+Từ bước 4 đến bước 5 web và API đứt kết nối khoảng 1–2 phút, nên làm liền một mạch. Cookie đăng nhập gắn theo địa chỉ web nên mọi người phải đăng nhập lại một lần.
+
+Kiểm tra bên ngoài (02/12/2026): `/api/health` trả 200 với chứng chỉ hợp lệ; `http://` chuyển 308 sang `https://`; Swagger `/api/docs` trả 404 trên production; một `Origin` lạ bị từ chối. Nếu `nslookup` treo trên máy cá nhân, thử `nslookup <tên> 1.1.1.1`: máy có thể không với tới DNS IPv6 mặc định.
 
 ## 9. Sao lưu
 
