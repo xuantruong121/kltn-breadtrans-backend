@@ -110,3 +110,21 @@ export function placeFromScores(scores: SkillScores): Placement {
     partial: placed.length < PRACTICE_SKILLS.length,
   };
 }
+
+/**
+ * The level a learner works at: the entry diagnostic's when they took it,
+ * else the one they chose; BASIC before either.
+ */
+export function learnerLevelOf(
+  profile: {
+    placementSource?: string | null;
+    placementLevel?: PracticeLevel | null;
+    selfLevel?: PracticeLevel | null;
+  } | null,
+): PracticeLevel {
+  return (
+    (profile?.placementSource === 'DIAGNOSTIC'
+      ? profile.placementLevel
+      : profile?.selfLevel) ?? 'BASIC'
+  );
+}

@@ -101,6 +101,47 @@ export type Recommendation = {
   reasons: string[];
 };
 
+/** Points shared with the grammar ranking (grammar-recommendation.logic). */
+export const POINTS = { novelty: 0.5, review: 0.6, mastered: -1.5 } as const;
+/** A best score under this is not passed yet; from MASTERED_FROM it is done. */
+export const FAILED_BELOW = 60;
+export const MASTERED_FROM = 80;
+
+/** Points and reason of an item's level against the learner's own. */
+export function levelPoints(
+  item: PracticeLevel,
+  own: PracticeLevel,
+): { points: number; reason: string | null } {
+  const gap = levelIndex(item) - levelIndex(own);
+  if (gap === 0)
+    return {
+      points: 1,
+      reason: `Vừa sức mức ${PRACTICE_LEVEL_LABEL[own]} của bạn`,
+    };
+  if (gap === 1)
+    return {
+      points: 0.5,
+      reason: `Thử thách mức ${PRACTICE_LEVEL_LABEL[item]}`,
+    };
+  if (gap === -1) return { points: 0.3, reason: null };
+  if (gap < -1) return { points: -1, reason: 'Ôn nền tảng' };
+  return { points: 0, reason: null };
+}
+
+/** Failed, and at least two days since the last try: time to try again. */
+export function reviewDue(
+  best: number | null,
+  lastAt: Date | null,
+  now: Date,
+): boolean {
+  return (
+    best !== null &&
+    best < FAILED_BELOW &&
+    lastAt !== null &&
+    now.getTime() - lastAt.getTime() >= 2 * DAY
+  );
+}
+
 export const contentKey = (c: { type: LearningContentType; id: number }) =>
   `${c.type}:${c.id}`;
 
@@ -154,29 +195,15 @@ export function scoreCandidate(
   weakest: PracticeSkill | null,
 ): Recommendation | null {
   const skill = learner.skills[c.skill] ?? UNPLACED;
-  const gap = levelIndex(c.level) - levelIndex(skill.level);
   const history = learner.history.get(contentKey(c));
   const best = history?.bestScore ?? null;
-  const due =
-    history !== undefined &&
-    best !== null &&
-    best < 60 &&
-    learner.now.getTime() - history.lastAt.getTime() >= 2 * DAY;
+  const due = reviewDue(best, history?.lastAt ?? null, learner.now);
 
   const reasons: string[] = [];
   const p = successProbability(skill.ability, c.difficulty);
-  let score = 2 * fitScore(p);
-  if (gap === 0) {
-    score += 1;
-    reasons.push(`Vừa sức mức ${PRACTICE_LEVEL_LABEL[skill.level]} của bạn`);
-  } else if (gap === 1) {
-    score += 0.5;
-    reasons.push(`Thử thách mức ${PRACTICE_LEVEL_LABEL[c.level]}`);
-  } else if (gap === -1) score += 0.3;
-  else if (gap < -1) {
-    score -= 1;
-    reasons.push('Ôn nền tảng');
-  }
+  const level = levelPoints(c.level, skill.level);
+  let score = 2 * fitScore(p) + level.points;
+  if (level.reason) reasons.push(level.reason);
   if (learner.track !== GENERAL_TRACK && c.tracks.includes(learner.track)) {
     score += 0.6;
     reasons.push(`Chủ đề ${learner.trackName}`);
@@ -194,12 +221,12 @@ export function scoreCandidate(
     score += 0.6;
     reasons.push(`Kỹ năng cần cải thiện: ${SKILL_LABEL[c.skill]}`);
   }
-  if (!history) score += 0.5;
+  if (!history) score += POINTS.novelty;
   if (due) {
-    score += 0.6;
+    score += POINTS.review;
     reasons.push('Ôn lại bài chưa đạt');
   }
-  if (best !== null && best >= 80) score -= 1.5;
+  if (best !== null && best >= MASTERED_FROM) score += POINTS.mastered;
   if (learner.saved.has(contentKey(c))) score += 0.3;
 
   const status: RecommendationStatus =

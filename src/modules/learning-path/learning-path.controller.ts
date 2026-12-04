@@ -181,6 +181,17 @@ export class LearningPathController {
     return this.learningPath.recommendedForSkill(req.user.id, skill);
   }
 
+  @Get('grammar/recommended')
+  @ApiOperation({
+    summary: 'Đề xuất chủ đề ngữ pháp cho học viên, kèm lý do',
+    description:
+      'Tối đa 4 chủ đề đã xuất bản, xếp theo mức, chưa làm, cần ôn lại và đã đạt.',
+  })
+  @ApiResponse({ status: 200, description: 'Danh sách chủ đề đã xếp hạng.' })
+  recommendedGrammar(@Request() req: { user: { id: number } }) {
+    return this.learningPath.recommendedGrammar(req.user.id);
+  }
+
   @Get('saved')
   @ApiOperation({ summary: 'Bài luyện học viên đã lưu' })
   @ApiResponse({ status: 200, description: 'Danh sách bài đã lưu.' })
