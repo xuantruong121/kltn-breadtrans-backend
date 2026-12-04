@@ -1,4 +1,5 @@
 import { DAILY_QUEST_POOL, questsForDay } from './daily-quest-catalog';
+import { WEEKLY_QUESTS } from './weekly-quest.logic';
 import {
   GamificationService,
   PET_ARENA_EXP,
@@ -185,13 +186,24 @@ describe('GamificationService weekly cron hardening', () => {
       rewardBanh: 1,
       isActive: true,
     }));
+    rows.push(
+      ...WEEKLY_QUESTS.map((quest, index) => ({
+        ...rows[0],
+        id: 90 + index,
+        type: quest.type as never,
+      })),
+    );
     const firstRow = rows.find((row) => row.type === assigned[0].type)!;
     const prisma: any = {
       dailyQuest: {
-        findMany: jest.fn().mockResolvedValue(rows),
+        findMany: jest.fn(({ where }) =>
+          rows.filter((row) => where.type.in.includes(row.type)),
+        ),
         create: jest.fn(),
       },
+      pointHistory: { findMany: jest.fn().mockResolvedValue([]) },
       userQuestProgress: {
+        findUnique: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([
           {
             id: 101,
@@ -222,6 +234,9 @@ describe('GamificationService weekly cron hardening', () => {
         rewardBanh: assigned[0].rewardBanh,
         progressPercent: 100,
       }),
+    );
+    expect(result.weeklyQuests.map((quest: any) => quest.type)).toEqual(
+      WEEKLY_QUESTS.map((quest) => quest.type),
     );
     // A skill-practice button never opens the exam list.
     for (const quest of result.quests as any[])

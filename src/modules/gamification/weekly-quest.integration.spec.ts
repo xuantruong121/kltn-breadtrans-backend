@@ -1,0 +1,99 @@
+import { PrismaService } from '../../prisma/prisma.service';
+import { describeWithIsolatedDatabase } from '../../../test/safety/isolated';
+import { GamificationService, getTodayDateKey } from './gamification.service';
+
+/**
+ * Weekly quests (owner 2026-12-04) on a real database: progress counts to the
+ * target, 30 Bánh Mì is paid once even when calls arrive together, and a
+ * learner already at the daily cap still gets it.
+ */
+describeWithIsolatedDatabase('weekly quests', () => {
+  let prisma: PrismaService;
+  let service: GamificationService;
+  const suffix = `${Date.now()}_${Math.floor(Math.random() * 100000)}`;
+  const userIds: number[] = [];
+
+  beforeAll(async () => {
+    prisma = new PrismaService();
+    await prisma.$connect();
+    service = new GamificationService(
+      prisma,
+      { emit: jest.fn() } as never,
+      {} as never,
+    );
+  });
+
+  afterAll(async () => {
+    const owned = { userId: { in: userIds } };
+    await prisma.banhTransaction.deleteMany({ where: owned });
+    await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+    await prisma.$disconnect();
+  });
+
+  const newUser = async (name: string) => {
+    const user = await prisma.user.create({
+      data: { email: `weekly_${name}_${suffix}@breadtrans.local` },
+    });
+    userIds.push(user.id);
+    return user.id;
+  };
+  const paid = (userId: number) =>
+    prisma.banhTransaction.findMany({
+      where: { userId, source: 'WEEKLY_QUEST' },
+      select: { amount: true },
+    });
+  const studiedOn = (userId: number, days: string[]) =>
+    prisma.pointHistory.createMany({
+      data: days.map((day) => ({
+        userId,
+        points: 10,
+        reason: 'weekly test',
+        createdAt: new Date(`${day}T10:00:00+07:00`),
+      })),
+    });
+
+  it('pays the study-days quest once, on the fifth day of that week', async () => {
+    const userId = await newUser('days');
+    // Sunday 29/11 belongs to the week before.
+    await studiedOn(userId, [
+      '2026-11-29',
+      '2026-11-30',
+      '2026-12-01',
+      '2026-12-02',
+      '2026-12-03',
+    ]);
+    await service.syncWeeklyStudyDays(userId, '2026-12-04');
+    expect(await paid(userId)).toEqual([]);
+
+    await studiedOn(userId, ['2026-12-04']);
+    await Promise.all(
+      [1, 2, 3].map(() => service.syncWeeklyStudyDays(userId, '2026-12-04')),
+    );
+    expect(await paid(userId)).toEqual([{ amount: 30 }]);
+  });
+
+  it('pays ten exercises once, even past the daily cap', async () => {
+    const userId = await newUser('count');
+    const today = getTodayDateKey('Asia/Ho_Chi_Minh');
+    await prisma.dailyBanhEarning.create({
+      data: {
+        userId,
+        dateKey: today,
+        earnedBanh: GamificationService.MAX_DAILY_EARNABLE_BANH,
+      },
+    });
+    for (let i = 0; i < 9; i += 1)
+      await service.advanceWeeklyExercises(userId, today);
+    expect(await paid(userId)).toEqual([]);
+    await Promise.all(
+      [1, 2, 3].map(() => service.advanceWeeklyExercises(userId, today)),
+    );
+    expect(await paid(userId)).toEqual([{ amount: 30 }]);
+
+    const { weeklyQuests } = await service.getDashboardToday(userId);
+    expect(weeklyQuests.map((q) => [q.type, q.currentValue])).toEqual([
+      ['WEEKLY_STUDY_DAYS', 0],
+      ['WEEKLY_EXERCISES', 10],
+    ]);
+  });
+});
