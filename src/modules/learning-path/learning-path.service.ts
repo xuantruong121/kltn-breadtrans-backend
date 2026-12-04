@@ -16,6 +16,7 @@ import { refreshFourSkillResult } from '../diagnostic/diagnostic-four-skill.stor
 import { SubscriptionService } from '../subscription/subscription.service';
 import { UpdateLearnerProfileDto } from './dto/learner-profile.dto';
 import { foundationPlan } from './foundation.logic';
+import { rankGrammar, withAttempts } from './grammar-recommendation.logic';
 import { buildLevelRoadmap } from './level-roadmap.logic';
 import { progressReport } from './progress-report.logic';
 import {
@@ -45,6 +46,7 @@ import {
   PRACTICE_LEVEL_LABEL,
   PRACTICE_SKILLS,
   levelIndex,
+  learnerLevelOf,
 } from './placement.logic';
 import { applySelfLevel } from './placement.store';
 import {
@@ -224,6 +226,29 @@ export class LearningPathService {
     });
   }
 
+  /**
+   * Grammar topics ranked for the learner. Grammar has no ability model, so
+   * only level, first try, review and mastery count; no topic is locked.
+   */
+  async recommendedGrammar(userId: number) {
+    const [profile, topics, attempts] = await Promise.all([
+      this.prisma.learnerProfile.findUnique({ where: { userId } }),
+      this.prisma.grammarTopic.findMany({
+        where: { publicationStatus: 'PUBLISHED', questions: { some: {} } },
+        select: { id: true, title: true, level: true, order: true },
+      }),
+      this.prisma.grammarAttempt.findMany({
+        where: { userId },
+        select: { topicId: true, score: true, createdAt: true },
+      }),
+    ]);
+    return rankGrammar(
+      withAttempts(topics, attempts),
+      learnerLevelOf(profile),
+      new Date(),
+    );
+  }
+
   /** Vocabulary and grammar progress, from the learner's own records. */
   private async foundationInput(userId: number) {
     const now = new Date();
@@ -281,10 +306,7 @@ export class LearningPathService {
       .filter((p) => p.nextReviewAt && p.nextReviewAt <= now)
       .sort((a, b) => a.nextReviewAt!.getTime() - b.nextReviewAt!.getTime());
     return {
-      learner:
-        (profile?.placementSource === 'DIAGNOSTIC'
-          ? profile.placementLevel
-          : profile?.selfLevel) ?? 'BASIC',
+      learner: learnerLevelOf(profile),
       dueWords: due.length,
       dueDeckId: due[0]?.word.topicId ?? null,
       readingToReview: weakReading !== null,
