@@ -25,6 +25,8 @@ describe('GamificationListener', () => {
     advanceDailyQuestAndGrantRewardsTx: jest.Mock;
     advanceAssignedQuests: jest.Mock;
     assignedQuests: jest.Mock;
+    advanceWeeklyExercises: jest.Mock;
+    syncWeeklyStudyDays: jest.Mock;
     awardPetStudyExp: jest.Mock;
   };
   let eligibilityMock: { quiz: jest.Mock; speakingExercise: jest.Mock };
@@ -87,6 +89,8 @@ describe('GamificationListener', () => {
         currentValue: 10,
       }),
       advanceAssignedQuests: jest.fn().mockResolvedValue(undefined),
+      advanceWeeklyExercises: jest.fn().mockResolvedValue(undefined),
+      syncWeeklyStudyDays: jest.fn().mockResolvedValue(undefined),
       assignedQuests: jest.fn().mockResolvedValue([]),
       awardPetStudyExp: jest.fn().mockResolvedValue(10),
     };
@@ -506,13 +510,15 @@ describe('GamificationListener', () => {
 
     it('treats a repeated speaking settlement as a ledger NOOP without duplicate side effects', async () => {
       prismaMock.dailyQuest.findMany.mockResolvedValue([]);
-      // First settlement records XP, Bánh mì, pet EXP and the badge check;
+      // First settlement records XP, Bánh mì, pet EXP, badge and week count;
       // the replay records none.
       prismaMock.speakingRewardLedger.createMany
         .mockResolvedValueOnce({ count: 1 })
         .mockResolvedValueOnce({ count: 1 })
         .mockResolvedValueOnce({ count: 1 })
         .mockResolvedValueOnce({ count: 1 })
+        .mockResolvedValueOnce({ count: 1 })
+        .mockResolvedValueOnce({ count: 0 })
         .mockResolvedValueOnce({ count: 0 })
         .mockResolvedValueOnce({ count: 0 })
         .mockResolvedValueOnce({ count: 0 })
@@ -530,10 +536,13 @@ describe('GamificationListener', () => {
       await listener.handleSpeakingSubmittedEvent(payload);
 
       expect(prismaMock.speakingRewardLedger.createMany).toHaveBeenCalledTimes(
-        8,
+        10,
       );
       expect(gamificationServiceMock.awardXp).toHaveBeenCalledTimes(1);
       expect(gamificationServiceMock.syncBadges).toHaveBeenCalledTimes(1);
+      expect(
+        gamificationServiceMock.advanceWeeklyExercises,
+      ).toHaveBeenCalledTimes(1);
       expect(gamificationServiceMock.awardPetStudyExp).toHaveBeenCalledTimes(1);
       expect(gamificationServiceMock.awardSpeakingReward).toHaveBeenCalledTimes(
         1,

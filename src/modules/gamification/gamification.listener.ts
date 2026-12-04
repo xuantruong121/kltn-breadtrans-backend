@@ -128,6 +128,10 @@ export class GamificationListener {
         questTypesForQuiz(payload.quizType, Number(payload.scorePercent ?? 0)),
         today,
       );
+      await this.gamificationService.advanceWeeklyExercises(
+        payload.userId,
+        today,
+      );
     } catch (error) {
       this.logger.error(
         `Failed to handle gamification for user ${payload.userId}`,
@@ -396,6 +400,22 @@ export class GamificationListener {
           },
         );
       }
+      // The week's exercise count, once per submission like the effects above.
+      if (payload.submissionId) {
+        await this.executeRewardEffect(
+          payload.submissionId,
+          payload.userId,
+          'QUEST',
+          `weekly:speaking:${payload.submissionId}`,
+          async (tx) => {
+            await this.gamificationService.advanceWeeklyExercises(
+              payload.userId,
+              today,
+              tx,
+            );
+          },
+        );
+      }
       // Open pages refetch the streak, XP and Bánh Mì now (no reload needed).
       this.eventEmitter?.emit('learning.effects_applied', {
         userId: payload.userId,
@@ -447,6 +467,7 @@ export class GamificationListener {
     );
     try {
       const today = getTodayDateKey('Asia/Ho_Chi_Minh');
+      await this.gamificationService.syncWeeklyStudyDays(payload.userId, today);
       const activeQuests = await this.prisma.dailyQuest.findMany({
         where: { isActive: true, type: 'EARN_XP' },
       });

@@ -50,7 +50,13 @@ import {
   qualifyingBadges,
   type BadgeFacts,
 } from './badge-rules.logic';
-import { questsForDay, type DailyQuestDefinition } from './daily-quest-catalog';
+import { questsForDay } from './daily-quest-catalog';
+import {
+  learnerWeek,
+  studyDayCount,
+  WEEKLY_QUESTS,
+  type WeeklyQuestType,
+} from './weekly-quest.logic';
 
 // Building an Intl.DateTimeFormat is costly and this runs several times per
 // submission; one formatter per time zone is reused (capacity profile 2026-11-09).
@@ -867,6 +873,13 @@ export class GamificationService {
     incrementCount: number,
     today: string,
     externalTx?: Prisma.TransactionClient,
+    // A weekly quest passes its week key as `today`. `absolute`: the count is
+    // the new total, not a step.
+    options: {
+      source?: string;
+      isCapped?: boolean;
+      absolute?: boolean;
+    } = {},
   ): Promise<{ completedNow: boolean; currentValue: number }> {
     const run = async (tx: Prisma.TransactionClient) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`quest_prog:${userId}:${quest.id}:${today}`}))`;
@@ -906,7 +919,9 @@ export class GamificationService {
 
       const nextValue = Math.min(
         quest.targetValue,
-        locked.currentValue + incrementCount,
+        options.absolute
+          ? Math.max(locked.currentValue, incrementCount)
+          : locked.currentValue + incrementCount,
       );
       const completedNow = nextValue >= quest.targetValue;
 
@@ -933,9 +948,12 @@ export class GamificationService {
           await this.awardBanh(
             userId,
             quest.rewardBanh,
-            'DAILY_QUEST',
+            options.source ?? 'DAILY_QUEST',
             `quest:${quest.id}:${today}`,
-            { isCapped: true, metadata: { questTitle: quest.title } },
+            {
+              isCapped: options.isCapped ?? true,
+              metadata: { questTitle: quest.title },
+            },
             tx,
           );
         }
@@ -2268,7 +2286,10 @@ export class GamificationService {
       .filter((p) => p.isCompleted)
       .reduce((sum, p) => sum + (p.quest?.rewardBanh || 0), 0);
 
+    const weeklyQuests = await this.weeklyQuestProgress(userId, dateKey);
+
     return {
+      weeklyQuests,
       dateKey,
       timezone: 'Asia/Ho_Chi_Minh',
       activities,
@@ -2309,23 +2330,131 @@ export class GamificationService {
    * title, target and reward; a missing anchor row is created.
    */
   async assignedQuests(userId: number, dateKey: string) {
-    const definitions = questsForDay(userId, dateKey);
+    return this.anchorQuests(questsForDay(userId, dateKey));
+  }
+
+  private async anchorQuests<
+    T extends {
+      type: string;
+      title: string;
+      description: string;
+      targetValue: number;
+      rewardXP: number;
+      rewardBanh: number;
+    },
+  >(definitions: readonly T[]) {
     const rows = await this.prisma.dailyQuest.findMany({
       where: { type: { in: definitions.map((quest) => quest.type) } },
       orderBy: { id: 'asc' },
     });
-    const assigned: Array<
-      DailyQuestDefinition & { id: number; isActive: boolean }
-    > = [];
+    const assigned: Array<T & { id: number; isActive: boolean }> = [];
     for (const definition of definitions) {
       const row =
         rows.find((candidate) => candidate.type === definition.type) ??
         (await this.prisma.dailyQuest.create({
-          data: { ...definition, isActive: true },
+          data: {
+            type: definition.type,
+            title: definition.title,
+            description: definition.description,
+            targetValue: definition.targetValue,
+            rewardXP: definition.rewardXP,
+            rewardBanh: definition.rewardBanh,
+            isActive: true,
+          },
         }));
       assigned.push({ ...definition, id: row.id, isActive: true });
     }
     return assigned;
+  }
+
+  private async weeklyQuest(type: WeeklyQuestType) {
+    const [quest] = await this.anchorQuests(
+      WEEKLY_QUESTS.filter((definition) => definition.type === type),
+    );
+    return quest;
+  }
+
+  /** One rewarded practice toward the week of `dayKey`. */
+  async advanceWeeklyExercises(
+    userId: number,
+    dayKey: string,
+    externalTx?: Prisma.TransactionClient,
+  ) {
+    await this.advanceDailyQuestAndGrantRewardsTx(
+      userId,
+      await this.weeklyQuest('WEEKLY_EXERCISES'),
+      1,
+      learnerWeek(dayKey).key,
+      externalTx,
+      // Once a week and never farmed, so outside the daily cap: a learner who
+      // finished ten exercises in one day would otherwise get nothing.
+      { source: 'WEEKLY_QUEST', isCapped: false },
+    );
+  }
+
+  /**
+   * "Học đủ 5 ngày trong tuần" from the XP of the week, the same events that
+   * light the "Tuần này" row. Runs after any XP and when the dashboard opens.
+   */
+  async syncWeeklyStudyDays(
+    userId: number,
+    dayKey = getTodayDateKey('Asia/Ho_Chi_Minh'),
+  ) {
+    const week = learnerWeek(dayKey);
+    const quest = await this.weeklyQuest('WEEKLY_STUDY_DAYS');
+    const progress = await this.prisma.userQuestProgress.findUnique({
+      where: {
+        userId_questId_dateKey: {
+          userId,
+          questId: quest.id,
+          dateKey: week.key,
+        },
+      },
+    });
+    if (progress?.isCompleted) return;
+    const earned = await this.prisma.pointHistory.findMany({
+      where: {
+        userId,
+        points: { gt: 0 },
+        createdAt: { gte: week.start, lt: week.end },
+      },
+      select: { createdAt: true },
+    });
+    const days = studyDayCount(earned.map((row) => row.createdAt));
+    if (days <= (progress?.currentValue ?? 0)) return;
+    await this.advanceDailyQuestAndGrantRewardsTx(
+      userId,
+      quest,
+      days,
+      week.key,
+      undefined,
+      { source: 'WEEKLY_QUEST', isCapped: false, absolute: true },
+    );
+  }
+
+  private async weeklyQuestProgress(userId: number, dayKey: string) {
+    await this.syncWeeklyStudyDays(userId, dayKey);
+    const quests = await this.anchorQuests(WEEKLY_QUESTS);
+    const rows = await this.prisma.userQuestProgress.findMany({
+      where: {
+        userId,
+        dateKey: learnerWeek(dayKey).key,
+        questId: { in: quests.map((quest) => quest.id) },
+      },
+    });
+    return quests.map((quest) => {
+      const progress = rows.find((row) => row.questId === quest.id);
+      return {
+        questId: quest.id,
+        type: quest.type,
+        title: quest.title,
+        description: quest.description,
+        currentValue: progress?.currentValue ?? 0,
+        targetValue: quest.targetValue,
+        rewardBanh: quest.rewardBanh,
+        isCompleted: progress?.isCompleted ?? false,
+      };
+    });
   }
 
   /** Advances the learner's quests of these types that are assigned today. */
