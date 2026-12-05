@@ -604,7 +604,8 @@ export class AdminService {
             select: {
               id: true,
               title: true,
-              practiceSet: { select: { title: true } },
+              order: true,
+              practiceSet: { select: { id: true, title: true } },
             },
           },
         },
@@ -624,7 +625,7 @@ export class AdminService {
             select: {
               id: true,
               title: true,
-              practiceTopic: { select: { name: true } },
+              practiceLevel: true,
             },
           },
         },
@@ -719,6 +720,26 @@ export class AdminService {
       }),
     ]);
 
+    // A writing activity stores the quiz title of the day plus its question or
+    // revision number, and the id of a submission rather than of the quiz.
+    const writingTitle = (title: string) =>
+      title.replace(/ — (?:Câu \d+\/\d+|bản sửa \d+)$/, '');
+    const writingTitles = recentActivity
+      .filter((item) => item.sourceType === 'WRITING_SUBMISSION')
+      .map((item) => writingTitle(item.title));
+    const writingQuizzes = writingTitles.length
+      ? await this.prisma.quiz.findMany({
+          where: {
+            title: { in: writingTitles },
+            type: { in: [QuizType.WRITING_PICTURE, QuizType.WRITING_EMAIL] },
+          },
+          select: { id: true, title: true },
+        })
+      : [];
+    const writingQuizIds = new Map(
+      writingQuizzes.map((quiz) => [quiz.title, quiz.id]),
+    );
+
     const asFiniteScore = (value: unknown) =>
       typeof value === 'number' && Number.isFinite(value) ? value : null;
     const feedbackScore = (feedback: unknown, keys: string[]) => {
@@ -780,6 +801,8 @@ export class AdminService {
             exerciseId: item.exercise.id,
             exerciseTitle: item.exercise.title,
             practiceSetTitle: item.exercise.practiceSet?.title ?? null,
+            setKey: item.exercise.practiceSet?.id ?? null,
+            order: item.exercise.order,
             status: item.status,
             submittedAt: item.submittedAt,
             overallScore: item.overallScore,
@@ -799,7 +822,7 @@ export class AdminService {
             id: item.id,
             quizId: item.quiz.id,
             title: item.quiz.title,
-            topic: item.quiz.practiceTopic?.name ?? null,
+            practiceLevel: item.quiz.practiceLevel,
             score: item.score,
             submittedAt: item.submittedAt,
           })),
@@ -835,6 +858,7 @@ export class AdminService {
         attemptCount: grammarAttempts.length,
         recent: grammarAttempts.map((item) => ({
           id: item.id,
+          topicId: item.topic.id,
           topic: item.topic.title,
           level: item.topic.level,
           score: item.score,
@@ -856,7 +880,13 @@ export class AdminService {
           totalCorrect: item.totalCorrect,
         })),
       },
-      recentActivity,
+      recentActivity: recentActivity.map((item) => ({
+        ...item,
+        quizId:
+          item.sourceType === 'WRITING_SUBMISSION'
+            ? (writingQuizIds.get(writingTitle(item.title)) ?? null)
+            : null,
+      })),
       gamification: {
         streakCount: user.stats?.streakCount ?? 0,
         totalBanhRan: user.stats?.totalBanhRan ?? 0,
