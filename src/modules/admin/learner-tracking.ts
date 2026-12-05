@@ -4,7 +4,7 @@ import { feedbackSummary } from './feedback-summary';
 
 /** Rows per page of each card on the admin learner record. */
 export const TRACKING_PAGE_SIZE = {
-  listening: 4,
+  listening: 5,
   speaking: 4,
   reading: 4,
   writing: 4,
