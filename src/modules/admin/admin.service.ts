@@ -15,7 +15,6 @@ import {
   SuggestionStatus,
   IssueReportStatus,
   QuizPublicationStatus,
-  QuizType,
   Prisma,
 } from '@prisma/client';
 import { InjectRedis } from '@nestjs-modules/ioredis';
@@ -25,7 +24,11 @@ import { R2Service, type StorageUsage } from '../upload/r2.service';
 import { R2CleanupService } from '../upload/r2-cleanup.service';
 import { AccountPurgeService } from '../account/account-purge.service';
 import { assertKeepsAnAdmin } from './admin-roster';
-import { feedbackSummary } from './feedback-summary';
+import {
+  isTrackingSection,
+  learnerTracking,
+  TRACKING_PAGE_SIZE,
+} from './learner-tracking';
 import * as bcrypt from 'bcrypt';
 import { CreateUserDto, UpdateUserDto } from './dto/admin-user.dto';
 import { DEFAULT_GEMINI_TEXT_MODEL } from '../ai/gemini/gemini-model-router';
@@ -554,115 +557,24 @@ export class AdminService {
     if (!user) throw new NotFoundException('Không tìm thấy học viên');
 
     const [
-      listeningSubmissions,
-      listeningAttempts,
-      speakingSubmissions,
-      readingSubmissions,
-      writingSubmissions,
-      vocabProgress,
+      listening,
+      listeningAttemptCount,
+      speaking,
+      reading,
+      writing,
+      vocabulary,
       vocabMasteredCount,
       vocabDueCount,
-      grammarAttempts,
-      toeicAttempts,
-      recentActivity,
+      grammar,
+      exams,
+      activity,
     ] = await Promise.all([
-      this.prisma.submission.findMany({
-        where: { userId, quiz: { type: QuizType.LISTENING_PRACTICE } },
-        orderBy: { submittedAt: 'desc' },
-        take: 20,
-        select: {
-          id: true,
-          score: true,
-          submittedAt: true,
-          quiz: { select: { id: true, title: true } },
-        },
-      }),
-      this.prisma.listeningPracticeAttempt.findMany({
-        where: { userId },
-        orderBy: { updatedAt: 'desc' },
-        take: 20,
-        select: {
-          id: true,
-          status: true,
-          startedAt: true,
-          completedAt: true,
-          updatedAt: true,
-          quiz: { select: { id: true, title: true } },
-        },
-      }),
-      this.prisma.speakingSubmission.findMany({
-        where: { userId },
-        orderBy: { submittedAt: 'desc' },
-        take: 20,
-        select: {
-          id: true,
-          status: true,
-          overallScore: true,
-          aiFeedback: true,
-          submittedAt: true,
-          exercise: {
-            select: {
-              id: true,
-              title: true,
-              practiceSet: { select: { title: true } },
-            },
-          },
-        },
-      }),
-      this.prisma.submission.findMany({
-        where: {
-          userId,
-          quiz: { type: QuizType.BILINGUAL_READING },
-        },
-        orderBy: { submittedAt: 'desc' },
-        take: 20,
-        select: {
-          id: true,
-          score: true,
-          submittedAt: true,
-          quiz: {
-            select: {
-              id: true,
-              title: true,
-              practiceTopic: { select: { name: true } },
-            },
-          },
-        },
-      }),
-      this.prisma.submission.findMany({
-        where: {
-          userId,
-          quiz: {
-            type: { in: [QuizType.WRITING_PICTURE, QuizType.WRITING_EMAIL] },
-          },
-        },
-        orderBy: { submittedAt: 'desc' },
-        take: 20,
-        select: {
-          id: true,
-          score: true,
-          aiFeedback: true,
-          submittedAt: true,
-          quiz: { select: { id: true, title: true, type: true } },
-        },
-      }),
-      this.prisma.userVocabWordProgress.findMany({
-        where: { userId },
-        orderBy: { lastReviewedAt: 'desc' },
-        take: 20,
-        select: {
-          id: true,
-          isMastered: true,
-          reviewCount: true,
-          nextReviewAt: true,
-          lastReviewedAt: true,
-          word: {
-            select: {
-              entry: { select: { displayWord: true, meaningVi: true } },
-            },
-          },
-        },
-      }),
+      learnerTracking.listening(this.prisma, userId, 1),
+      this.prisma.listeningPracticeAttempt.count({ where: { userId } }),
+      learnerTracking.speaking(this.prisma, userId, 1),
+      learnerTracking.reading(this.prisma, userId, 1),
+      learnerTracking.writing(this.prisma, userId, 1),
+      learnerTracking.vocabulary(this.prisma, userId, 1),
       this.prisma.userVocabWordProgress.count({
         where: { userId, isMastered: true },
       }),
@@ -673,69 +585,10 @@ export class AdminService {
           nextReviewAt: { lte: new Date() },
         },
       }),
-      this.prisma.grammarAttempt.findMany({
-        where: { userId },
-        orderBy: { createdAt: 'desc' },
-        take: 20,
-        select: {
-          id: true,
-          score: true,
-          createdAt: true,
-          topic: { select: { id: true, title: true, level: true } },
-        },
-      }),
-      this.prisma.toeicAttempt.findMany({
-        where: { userId },
-        orderBy: { createdAt: 'desc' },
-        take: 20,
-        select: {
-          id: true,
-          mode: true,
-          status: true,
-          createdAt: true,
-          submittedAt: true,
-          listeningScore: true,
-          readingScore: true,
-          totalScore: true,
-          totalCorrect: true,
-          exam: { select: { id: true, title: true, type: true } },
-        },
-      }),
-      this.prisma.learningActivity.findMany({
-        where: { userId },
-        orderBy: { occurredAt: 'desc' },
-        take: 20,
-        select: {
-          id: true,
-          type: true,
-          title: true,
-          detail: true,
-          score: true,
-          durationSec: true,
-          sourceType: true,
-          sourceId: true,
-          occurredAt: true,
-        },
-      }),
+      learnerTracking.grammar(this.prisma, userId, 1),
+      learnerTracking.exams(this.prisma, userId, 1),
+      learnerTracking.activity(this.prisma, userId, 1),
     ]);
-
-    const asFiniteScore = (value: unknown) =>
-      typeof value === 'number' && Number.isFinite(value) ? value : null;
-    const feedbackScore = (feedback: unknown, keys: string[]) => {
-      if (
-        !feedback ||
-        typeof feedback !== 'object' ||
-        Array.isArray(feedback)
-      ) {
-        return null;
-      }
-      const record = feedback as Record<string, unknown>;
-      for (const key of keys) {
-        const score = asFiniteScore(record[key]);
-        if (score !== null) return score;
-      }
-      return null;
-    };
 
     return {
       learner: {
@@ -746,114 +599,33 @@ export class AdminService {
         lastLoginAt: user.lastLoginAt,
         profile: user.profile,
       },
+      pageSizes: TRACKING_PAGE_SIZE,
       overview: {
-        recentActivityCount: recentActivity.length,
-        vocabularyStudied: vocabProgress.length,
+        recentActivityCount: activity.total,
+        vocabularyStudied: vocabulary.total,
         vocabularyMastered: vocabMasteredCount,
-        grammarAttempts: grammarAttempts.length,
-        examAttempts: toeicAttempts.length,
+        grammarAttempts: grammar.total,
+        examAttempts: exams.total,
       },
       skills: {
         listening: {
-          attemptCount: listeningAttempts.length,
-          completedCount: listeningSubmissions.length,
-          recent: listeningSubmissions.map((item) => ({
-            id: item.id,
-            title: item.quiz.title,
-            score: item.score,
-            submittedAt: item.submittedAt,
-          })),
-          recentAttempts: listeningAttempts.map((item) => ({
-            id: item.id,
-            title: item.quiz.title,
-            status: item.status,
-            startedAt: item.startedAt,
-            completedAt: item.completedAt,
-            updatedAt: item.updatedAt,
-          })),
+          attemptCount: listeningAttemptCount,
+          completedCount: listening.total,
+          recent: listening.items,
         },
-        speaking: {
-          attemptCount: speakingSubmissions.length,
-          recent: speakingSubmissions.map((item) => ({
-            id: item.id,
-            exerciseId: item.exercise.id,
-            exerciseTitle: item.exercise.title,
-            practiceSetTitle: item.exercise.practiceSet?.title ?? null,
-            status: item.status,
-            submittedAt: item.submittedAt,
-            overallScore: item.overallScore,
-            accuracy: feedbackScore(item.aiFeedback, ['accuracyScore']),
-            fluency: feedbackScore(item.aiFeedback, ['fluencyScore']),
-            completeness: feedbackScore(item.aiFeedback, ['completenessScore']),
-            pronScore: feedbackScore(item.aiFeedback, [
-              'PronScore',
-              'pronScore',
-              'pronunciationScore',
-            ]),
-          })),
-        },
-        reading: {
-          attemptCount: readingSubmissions.length,
-          recent: readingSubmissions.map((item) => ({
-            id: item.id,
-            title: item.quiz.title,
-            topic: item.quiz.practiceTopic?.name ?? null,
-            score: item.score,
-            submittedAt: item.submittedAt,
-          })),
-        },
-        writing: {
-          attemptCount: writingSubmissions.length,
-          recent: writingSubmissions.map((item) => ({
-            id: item.id,
-            title: item.quiz.title,
-            type: item.quiz.type,
-            score: item.score,
-            feedbackSummary: feedbackSummary(item.aiFeedback),
-            submittedAt: item.submittedAt,
-          })),
-        },
+        speaking: { attemptCount: speaking.total, recent: speaking.items },
+        reading: { attemptCount: reading.total, recent: reading.items },
+        writing: { attemptCount: writing.total, recent: writing.items },
       },
       vocabulary: {
-        studiedCount: vocabProgress.length,
+        studiedCount: vocabulary.total,
         masteredCount: vocabMasteredCount,
         dueCount: vocabDueCount,
-        recent: vocabProgress.map((item) => ({
-          id: item.id,
-          word: item.word.entry.displayWord,
-          meaning: item.word.entry.meaningVi,
-          isMastered: item.isMastered,
-          reviewCount: item.reviewCount,
-          nextReviewAt: item.nextReviewAt,
-          lastReviewedAt: item.lastReviewedAt,
-        })),
+        recent: vocabulary.items,
       },
-      grammar: {
-        attemptCount: grammarAttempts.length,
-        recent: grammarAttempts.map((item) => ({
-          id: item.id,
-          topic: item.topic.title,
-          level: item.topic.level,
-          score: item.score,
-          attemptedAt: item.createdAt,
-        })),
-      },
-      exams: {
-        attemptCount: toeicAttempts.length,
-        recent: toeicAttempts.map((item) => ({
-          id: item.id,
-          exam: item.exam.title,
-          mode: item.mode,
-          status: item.status,
-          attemptedAt: item.createdAt,
-          submittedAt: item.submittedAt,
-          listeningScore: item.listeningScore,
-          readingScore: item.readingScore,
-          totalScore: item.totalScore,
-          totalCorrect: item.totalCorrect,
-        })),
-      },
-      recentActivity,
+      grammar: { attemptCount: grammar.total, recent: grammar.items },
+      exams: { attemptCount: exams.total, recent: exams.items },
+      recentActivity: activity.items,
       gamification: {
         streakCount: user.stats?.streakCount ?? 0,
         totalBanhRan: user.stats?.totalBanhRan ?? 0,
@@ -864,6 +636,16 @@ export class AdminService {
         petExp: user.pet?.exp ?? null,
       },
     };
+  }
+
+  /** One page of one card on the learner record. */
+  async getLearnerTrackingPage(userId: number, section: string, page: number) {
+    if (!isTrackingSection(section)) {
+      throw new NotFoundException('Không có mục này trong hồ sơ học viên');
+    }
+    const current = Math.max(1, page);
+    const result = await learnerTracking[section](this.prisma, userId, current);
+    return { ...result, page: current, pageSize: TRACKING_PAGE_SIZE[section] };
   }
 
   async createUser(dto: CreateUserDto) {

@@ -9,6 +9,7 @@ import {
   Query,
   UseGuards,
   ParseIntPipe,
+  DefaultValuePipe,
   Request,
 } from '@nestjs/common';
 import { AdminService } from './admin.service';
@@ -88,6 +89,25 @@ export class AdminController {
   })
   getLearnerLearningTracking(@Param('id', ParseIntPipe) id: number) {
     return this.adminService.getLearnerLearningTracking(id);
+  }
+
+  @Get('users/:id/learning-tracking/:section')
+  @ApiOperation({
+    summary: 'Admin xem một trang của một mục trong hồ sơ học viên',
+  })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiResponse({
+    status: 200,
+    description:
+      'section: listening|speaking|reading|writing|vocabulary|grammar|exams|activity. Trả items, total, page, pageSize.',
+  })
+  @ApiResponse({ status: 404, description: 'Không có mục này' })
+  getLearnerTrackingPage(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('section') section: string,
+    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
+  ) {
+    return this.adminService.getLearnerTrackingPage(id, section, page);
   }
 
   @Post('users')
