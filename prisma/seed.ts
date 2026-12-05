@@ -3826,7 +3826,7 @@ async function main() {
       title: 'Reading A1–A2 — Everyday Texts',
       type: 'BILINGUAL_READING',
       description:
-        'Đọc văn bản nguyên bản và luyện ý chính, chi tiết, suy luận, mục đích và từ vựng theo ngữ cảnh.',
+        'Đọc một thông báo về giờ mở cửa và một email đổi chỗ họp nhóm học.',
       timeLimit: 20,
       practiceTopicId: 4,
       questions: [
@@ -3903,7 +3903,7 @@ async function main() {
       title: 'Reading B1 — Practical English',
       type: 'BILINGUAL_READING',
       description:
-        'Đọc văn bản nguyên bản và luyện ý chính, chi tiết, suy luận, mục đích và từ vựng theo ngữ cảnh.',
+        'Đọc thông báo nội bộ về việc đăng ký xe đạp công ty và bài viết về một tiệm bánh nhận đặt hàng trực tuyến.',
       timeLimit: 20,
       practiceTopicId: 5,
       questions: [
@@ -4018,7 +4018,7 @@ async function main() {
       title: 'Reading B2 — Workplace & Reports',
       type: 'BILINGUAL_READING',
       description:
-        'Đọc văn bản nguyên bản và luyện ý chính, chi tiết, suy luận, mục đích và từ vựng theo ngữ cảnh.',
+        'Đọc email về chương trình cố vấn thử nghiệm và trích đoạn báo cáo doanh số theo quý.',
       timeLimit: 25,
       practiceTopicId: 5,
       questions: [
@@ -4148,7 +4148,7 @@ async function main() {
       title: 'Reading C1 — Analysis & Inference',
       type: 'BILINGUAL_READING',
       description:
-        'Đọc văn bản nguyên bản và luyện ý chính, chi tiết, suy luận, mục đích và từ vựng theo ngữ cảnh.',
+        'Đọc bài viết về công cụ liên lạc trong nhóm và bản đánh giá đợt thử nghiệm tuần làm bốn ngày.',
       timeLimit: 25,
       practiceTopicId: 9,
       questions: [
