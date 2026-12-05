@@ -6,6 +6,7 @@ import { Prisma, QuizType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { GamificationService, getTodayDateKey } from './gamification.service';
 import { quizBanhReward, rewardPercent } from './quiz-reward.logic';
+import { QUIZ_XP_REASON, SPEAKING_XP_REASON } from './weekly-quest.logic';
 
 @Injectable()
 export class GamificationListener {
@@ -68,7 +69,7 @@ export class GamificationListener {
         const leaderboard = await this.gamificationService.awardXp(
           payload.userId,
           xpEarned,
-          'Hoàn thành bài thi (Quiz)',
+          QUIZ_XP_REASON,
         );
         // The pet grows with study, on the same first completion as the XP.
         await this.gamificationService.awardPetStudyExp(payload.userId);
@@ -253,8 +254,8 @@ export class GamificationListener {
       const xpEarned = Math.max(10, Math.round(payload.overallScore * 5));
       if (xpEarned > 0) {
         const xpReason = payload.submissionId
-          ? `Hoàn thành bài luyện nói #${payload.submissionId}`
-          : 'Hoàn thành bài luyện nói';
+          ? `${SPEAKING_XP_REASON} #${payload.submissionId}`
+          : SPEAKING_XP_REASON;
         const xpRef = payload.submissionId
           ? `xp:speaking:${payload.submissionId}`
           : xpReason;
