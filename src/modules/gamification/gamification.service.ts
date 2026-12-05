@@ -54,6 +54,7 @@ import { questsForDay } from './daily-quest-catalog';
 import {
   learnerWeek,
   studyDayCount,
+  STUDY_DAY_REASONS,
   WEEKLY_QUESTS,
   type WeeklyQuestType,
 } from './weekly-quest.logic';
@@ -2393,8 +2394,9 @@ export class GamificationService {
   }
 
   /**
-   * "Học đủ 5 ngày trong tuần" from the XP of the week, the same events that
-   * light the "Tuần này" row. Runs after any XP and when the dashboard opens.
+   * "Học đủ 5 ngày trong tuần" from the week's XP of STUDY_DAY_REASONS only,
+   * so it can be lower than the "Tuần này" row, which lights on any study.
+   * Runs after any XP and when the dashboard opens.
    */
   async syncWeeklyStudyDays(
     userId: number,
@@ -2417,6 +2419,7 @@ export class GamificationService {
         userId,
         points: { gt: 0 },
         createdAt: { gte: week.start, lt: week.end },
+        OR: STUDY_DAY_REASONS,
       },
       select: { createdAt: true },
     });

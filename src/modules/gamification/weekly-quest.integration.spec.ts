@@ -42,12 +42,16 @@ describeWithIsolatedDatabase('weekly quests', () => {
       where: { userId, source: 'WEEKLY_QUEST' },
       select: { amount: true },
     });
-  const studiedOn = (userId: number, days: string[]) =>
+  const studiedOn = (
+    userId: number,
+    days: string[],
+    reason = 'Hoàn thành bài thi (Quiz)',
+  ) =>
     prisma.pointHistory.createMany({
       data: days.map((day) => ({
         userId,
         points: 10,
-        reason: 'weekly test',
+        reason,
         createdAt: new Date(`${day}T10:00:00+07:00`),
       })),
     });
@@ -70,6 +74,22 @@ describeWithIsolatedDatabase('weekly quests', () => {
       [1, 2, 3].map(() => service.syncWeeklyStudyDays(userId, '2026-12-04')),
     );
     expect(await paid(userId)).toEqual([{ amount: 30 }]);
+  });
+
+  it('counts four-skill practice and the arena, not flashcards or quest XP', async () => {
+    const userId = await newUser('kinds');
+    await studiedOn(userId, ['2026-11-30'], 'Thuộc từ vựng #1');
+    await studiedOn(userId, ['2026-12-01'], 'Hoàn thành nhiệm vụ: Học từ');
+    await studiedOn(userId, ['2026-12-02'], 'Hoàn thành bài luyện nói #7');
+    await studiedOn(userId, ['2026-12-03'], 'Đấu trường từ vựng');
+    await studiedOn(userId, ['2026-12-04']);
+    await service.syncWeeklyStudyDays(userId, '2026-12-04');
+
+    const progress = await prisma.userQuestProgress.findFirst({
+      where: { userId },
+      select: { currentValue: true },
+    });
+    expect(progress?.currentValue).toBe(3);
   });
 
   it('pays ten exercises once, even past the daily cap', async () => {
