@@ -102,4 +102,25 @@ describe('AdminService learner tracking composition', () => {
     });
     expect(result.skills.speaking.recent[0]).not.toHaveProperty('prosody');
   });
+
+  it('names the quiz behind each result so the page can show its learner title', async () => {
+    const prisma = emptyTrackingPrisma();
+    prisma.user.findUnique.mockResolvedValue(learner());
+    prisma.submission.findMany.mockResolvedValue([
+      {
+        id: 1,
+        score: 4,
+        aiFeedback: null,
+        submittedAt: new Date('2026-02-02T00:00:00.000Z'),
+        quiz: { id: 49, title: 'Stored title', practiceTopic: null },
+      },
+    ]);
+
+    const { skills } =
+      await createService(prisma).getLearnerLearningTracking(7);
+
+    for (const area of [skills.listening, skills.reading, skills.writing]) {
+      expect(area.recent[0]).toMatchObject({ quizId: 49 });
+    }
+  });
 });

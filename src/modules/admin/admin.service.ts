@@ -759,6 +759,7 @@ export class AdminService {
           completedCount: listeningSubmissions.length,
           recent: listeningSubmissions.map((item) => ({
             id: item.id,
+            quizId: item.quiz.id,
             title: item.quiz.title,
             score: item.score,
             submittedAt: item.submittedAt,
@@ -796,6 +797,7 @@ export class AdminService {
           attemptCount: readingSubmissions.length,
           recent: readingSubmissions.map((item) => ({
             id: item.id,
+            quizId: item.quiz.id,
             title: item.quiz.title,
             topic: item.quiz.practiceTopic?.name ?? null,
             score: item.score,
@@ -806,6 +808,7 @@ export class AdminService {
           attemptCount: writingSubmissions.length,
           recent: writingSubmissions.map((item) => ({
             id: item.id,
+            quizId: item.quiz.id,
             title: item.quiz.title,
             type: item.quiz.type,
             score: item.score,
