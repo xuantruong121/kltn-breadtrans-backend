@@ -432,7 +432,9 @@ export function writingObservations(submission: {
  * read wrong (below SPEAKING_WEAK_BELOW) or omitted (Azure heard nothing).
  * A recording with neither counts as a right answer, so two clean recordings
  * in a row close the row. One-letter words ("a", "I") never count as wrong.
- * A free answer has no word list and gives nothing.
+ * A free answer gives nothing: since 2026-12-07 it carries the words Azure
+ * heard (not the words of a sentence to read), which this row would show
+ * under the question.
  */
 export function speakingObservations(submission: {
   id: number;
@@ -444,7 +446,10 @@ export function speakingObservations(submission: {
   overallScore?: number | null;
   submittedAt: Date;
   aiFeedback: unknown;
+  /** True for a free answer (respond to a question, opinion, picture). */
+  freeAnswer?: boolean;
 }): MistakeObservation[] {
+  if (submission.freeAnswer) return [];
   const raw = (submission.aiFeedback as { words?: unknown } | null)?.words;
   if (!Array.isArray(raw) || raw.length === 0) return [];
   const words: SentenceWord[] = [];

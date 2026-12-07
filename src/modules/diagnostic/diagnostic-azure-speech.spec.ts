@@ -268,6 +268,51 @@ describe('aggregateSpeechEvidence', () => {
     expect(evidence.speechRateWpm).toBe(97.3);
   });
 
+  it('leaves per-word scores out unless asked, so the diagnostic evidence is unchanged', () => {
+    const evidence = aggregateSpeechEvidence(
+      [segment(sixWords, { acc: 90, flu: 80, pros: 70, pron: 85 })],
+      10_000,
+    );
+    expect(evidence).not.toHaveProperty('wordScores');
+  });
+
+  it('keeps the Azure accuracy of each recognized word, in order', () => {
+    const evidence = aggregateSpeechEvidence(
+      [
+        segment(sixWords.slice(0, 4), { acc: 90, flu: 80, pros: 70, pron: 85 }),
+        segment(sixWords.slice(4), { acc: 60, flu: 40, pros: 50, pron: 55 }),
+      ],
+      10_000,
+      { wordScores: true },
+    );
+    expect(evidence.wordScores).toEqual([
+      { word: 'I', accuracyScore: 90 },
+      { word: 'like', accuracyScore: 90 },
+      { word: 'the', accuracyScore: 90 },
+      { word: 'park', accuracyScore: 90 },
+      { word: 'near', accuracyScore: 60 },
+      { word: 'home', accuracyScore: 60 },
+    ]);
+  });
+
+  it('drops a word without its own score instead of inventing one', () => {
+    const json = JSON.parse(
+      segment(sixWords, { acc: 80, flu: 80, pros: 70, pron: 80 }),
+    );
+    delete json.NBest[0].Words[1].PronunciationAssessment;
+    json.NBest[0].Words[2].PronunciationAssessment = { AccuracyScore: 'high' };
+    const evidence = aggregateSpeechEvidence([JSON.stringify(json)], 10_000, {
+      wordScores: true,
+    });
+    expect(evidence.recognizedWordCount).toBe(6);
+    expect(evidence.wordScores?.map((w) => w.word)).toEqual([
+      'I',
+      'park',
+      'near',
+      'home',
+    ]);
+  });
+
   it('reports prosody as unavailable when any segment lacks it', () => {
     const evidence = aggregateSpeechEvidence(
       [

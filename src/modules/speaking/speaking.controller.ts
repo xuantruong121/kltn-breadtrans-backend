@@ -32,6 +32,8 @@ import { SpeakingService } from './speaking.service';
 import { CreateExerciseDto } from './dto/create-exercise.dto';
 import { CreateUploadIntentDto } from './dto/create-upload-intent.dto';
 import { TtsRequestDto } from './dto/tts-request.dto';
+import { WordIpaRequestDto } from './dto/word-ipa.dto';
+import { WordIpaService } from './word-ipa.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -43,7 +45,10 @@ import { AiRateLimitGuard } from '../../common/guards/ai-rate-limit.guard';
 @UseGuards(JwtAuthGuard)
 @Controller('speaking')
 export class SpeakingController {
-  constructor(private readonly speakingService: SpeakingService) {}
+  constructor(
+    private readonly speakingService: SpeakingService,
+    private readonly wordIpaService: WordIpaService,
+  ) {}
 
   // ── ADMIN: Quản lý bài tập ───────────────────────────────────────────────
 
@@ -264,6 +269,20 @@ export class SpeakingController {
     @Request() req: any,
   ) {
     return this.speakingService.getAudioSignedUrl(submissionId, req.user);
+  }
+
+  // No AiRateLimitGuard: it would take one of the learner's daily AI gradings.
+  // The service has its own allowance and caches each word for everybody.
+  @Post('word-ipa')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Phiên âm IPA của từng từ dưới kết quả bài nói',
+    description:
+      'Nhận tối đa 40 từ đơn tiếng Anh, trả { ipa: { từ: "/…/" } }. Từ chưa có phiên âm hoặc không hợp lệ bị bỏ khỏi kết quả; không bao giờ báo lỗi chỉ vì thiếu phiên âm.',
+  })
+  @ApiResponse({ status: 200, description: 'Bảng từ → phiên âm IPA' })
+  async wordIpa(@Body() dto: WordIpaRequestDto, @Request() req: any) {
+    return { ipa: await this.wordIpaService.lookup(req.user.id, dto.words) };
   }
 
   @Post('tts')

@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { SpeakingController } from './speaking.controller';
 import { SpeakingService } from './speaking.service';
+import { WordIpaService } from './word-ipa.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AiRateLimitGuard } from '../../common/guards/ai-rate-limit.guard';
 import { GUARDS_METADATA, PATH_METADATA } from '@nestjs/common/constants';
@@ -26,6 +27,7 @@ describe('SpeakingController - Security & AI Quota', () => {
           provide: SpeakingService,
           useValue: service,
         },
+        { provide: WordIpaService, useValue: { lookup: jest.fn() } },
       ],
     })
       .overrideGuard(JwtAuthGuard)

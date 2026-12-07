@@ -104,6 +104,12 @@ export type SpeechEvidence = {
   speechRateWpm: number;
   longPauseCount: number;
   longestPauseMs: number;
+  /**
+   * Azure's 0-100 accuracy of each recognized word, in speaking order. A word
+   * Azure gave no score is left out. Shown to the learner in free practice;
+   * the diagnostic ignores it.
+   */
+  wordScores?: Array<{ word: string; accuracyScore: number }>;
   /** Azure 0-100 scores, aggregated over segments. Evidence only. */
   azure: {
     accuracy: number;
@@ -113,12 +119,18 @@ export type SpeechEvidence = {
   };
 };
 
-type AzureWord = { Word?: unknown; Offset?: unknown; Duration?: unknown };
+type AzureWord = {
+  Word?: unknown;
+  Offset?: unknown;
+  Duration?: unknown;
+  PronunciationAssessment?: { AccuracyScore?: unknown };
+};
 
 type ParsedSegment = {
   text: string;
   durationTicks: number;
   words: Array<{ startMs: number; endMs: number }>;
+  wordScores: Array<{ word: string; accuracyScore: number }>;
   accuracy: number;
   fluency: number;
   prosody: number | null;
@@ -170,12 +182,25 @@ export function parseRecognizedSegment(json: string): ParsedSegment | null {
       endMs: (offset + duration) / TICKS_PER_MS,
     };
   });
+  const wordScores: ParsedSegment['wordScores'] = [];
+  for (const word of rawWords) {
+    const accuracyScore = finiteScore(
+      word.PronunciationAssessment?.AccuracyScore,
+    );
+    if (
+      typeof word.Word === 'string' &&
+      word.Word.trim() &&
+      accuracyScore !== null
+    )
+      wordScores.push({ word: word.Word.trim(), accuracyScore });
+  }
   return {
     text,
     durationTicks: Number.isFinite(Number(value?.Duration))
       ? Number(value.Duration)
       : 0,
     words,
+    wordScores,
     accuracy,
     fluency,
     prosody: finiteScore(assessment.ProsodyScore),
@@ -195,11 +220,13 @@ const round1 = (value: number) => Math.round(value * 10) / 10;
  * Combine segment results into one evidence record. Accuracy and overall
  * pronunciation are weighted by words, fluency and prosody by segment
  * duration, so a short trailing fragment cannot dominate either. Fails closed
- * when there is too little speech to judge.
+ * when there is too little speech to judge. Per-word scores are added only on
+ * request (free practice), so the diagnostic's stored evidence is unchanged.
  */
 export function aggregateSpeechEvidence(
   segmentJson: string[],
   recordingDurationMs: number,
+  options?: { wordScores?: boolean },
 ): SpeechEvidence {
   const segments = segmentJson
     .map(parseRecognizedSegment)
@@ -241,6 +268,9 @@ export function aggregateSpeechEvidence(
       speakingSpanMs > 0 ? round1(words.length / (speakingSpanMs / 60000)) : 0,
     longPauseCount,
     longestPauseMs: Math.round(longestPauseMs),
+    ...(options?.wordScores
+      ? { wordScores: segments.flatMap((s) => s.wordScores) }
+      : {}),
     azure: {
       accuracy: round1(
         weightedMean(segments.map((s) => [s.accuracy, s.words.length])),
@@ -431,11 +461,19 @@ export class AzureUnscriptedSpeechAssessor {
     private readonly timeoutMs = AZURE_RECOGNITION_TIMEOUT_MS,
   ) {}
 
-  async assess(wav: Buffer, recordingDurationMs: number) {
+  async assess(
+    wav: Buffer,
+    recordingDurationMs: number,
+    options?: { wordScores?: boolean },
+  ) {
     const pcm = extractPcmFromWav(wav);
     const outcome = await this.session(pcm, { timeoutMs: this.timeoutMs });
     if (outcome.cancellation)
       throw classifyAzureCancellation(outcome.cancellation);
-    return aggregateSpeechEvidence(outcome.segments, recordingDurationMs);
+    return aggregateSpeechEvidence(
+      outcome.segments,
+      recordingDurationMs,
+      options,
+    );
   }
 }

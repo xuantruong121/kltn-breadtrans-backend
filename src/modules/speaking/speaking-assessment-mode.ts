@@ -16,7 +16,10 @@
  * (speaking-content-grade.ts); the total is the mean of both.
  */
 import type { AiService } from '../ai/ai.service';
-import type { PronunciationFeedback } from '../ai/strategies/ai-evaluator.interface';
+import type {
+  PronunciationFeedback,
+  WordAssessment,
+} from '../ai/strategies/ai-evaluator.interface';
 import {
   AzureUnscriptedSpeechAssessor,
   createAzureRecognitionSession,
@@ -37,6 +40,10 @@ type PracticeAi = Pick<
 type PracticeExercise = SpeakingContentTask;
 
 const SCRIPTED_TASKS = new Set(['READ_ALOUD', 'PRONUNCIATION_DRILL']);
+
+/** A word at or above this Azure accuracy is shown as accurate (same bar as read-aloud). */
+const WORD_ACCURATE_FROM = 80;
+const MAX_PROBLEMATIC_WORDS = 5;
 
 /** Azure REST short-audio pronunciation assessment takes at most 30 s. */
 export const SCRIPTED_MAX_AUDIO_MS = 30_000;
@@ -130,6 +137,37 @@ export function unscriptedPracticeFeedback(
     suggestions.push(
       'Ngữ điệu còn đều: nhấn vào từ khóa và hạ giọng ở cuối câu trần thuật.',
     );
+  // Azure scored each word it heard (no reference text, so a word it heard as
+  // another valid word is not flagged here; the content grade's corrected
+  // sentence covers that).
+  const words: WordAssessment[] = (evidence.wordScores ?? []).map((w) => ({
+    word: w.word,
+    accuracyScore: Math.round(w.accuracyScore),
+    errorType: 'None',
+    isCorrect: w.accuracyScore >= WORD_ACCURATE_FROM,
+  }));
+  const problematicWords: string[] = [];
+  for (const w of words) {
+    if (
+      !w.isCorrect &&
+      problematicWords.length < MAX_PROBLEMATIC_WORDS &&
+      !problematicWords.includes(w.word.toLowerCase())
+    )
+      problematicWords.push(w.word.toLowerCase());
+  }
+  if (problematicWords.length) {
+    const detail = problematicWords
+      .map((word) => {
+        const score = words.find(
+          (w) => w.word.toLowerCase() === word,
+        )?.accuracyScore;
+        return `"${word}" (${score}%)`;
+      })
+      .join(', ');
+    suggestions.push(
+      `Từ cần luyện thêm: ${detail}. Bấm vào từ để nghe phát âm chuẩn và xem phiên âm.`,
+    );
+  }
   if (!suggestions.length)
     suggestions.push(
       evidence.recognizedWordCount < 40
@@ -143,10 +181,11 @@ export function unscriptedPracticeFeedback(
       `Điểm phát âm: ${overall.toFixed(1)}/10, chấm trên chính câu trả lời bạn nói (bài trả lời tự do, không so với câu hỏi). ` +
       `Độ chính xác: ${accuracy}%, Trôi chảy: ${fluency}%${prosody === null ? '' : `, Ngữ điệu: ${prosody}%`}. ` +
       `Tốc độ nói khoảng ${wpm} từ/phút.`,
-    problematicWords: [],
+    problematicWords,
     suggestions,
     accuracyScore: accuracy,
     fluencyScore: fluency,
+    ...(words.length ? { words } : {}),
     transcript: evidence.transcript,
   };
 }
@@ -194,7 +233,7 @@ export async function assessPracticeSpeech(
     );
     const evidence = await new AzureUnscriptedSpeechAssessor(
       createAzureRecognitionSession({ key, region }),
-    ).assess(audio, durationMs);
+    ).assess(audio, durationMs, { wordScores: true });
     // Never throws: a failed content grade leaves pronunciation alone, labelled.
     return await gradeFreeAnswerContent(
       (request) => aiService.generateStructuredJson(request),

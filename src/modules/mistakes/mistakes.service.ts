@@ -8,6 +8,7 @@ import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../prisma/prisma.service';
 import { isRewardableQuiz } from '../gamification/reward-eligibility';
+import { isScriptedSpeakingTask } from '../speaking/speaking-assessment-mode';
 import {
   MISTAKE_SKILLS,
   RESOLVE_AFTER_CORRECT,
@@ -205,6 +206,7 @@ export class MistakesService {
           select: {
             title: true,
             targetText: true,
+            taskType: true,
             practiceSet: { select: { id: true, title: true } },
           },
         },
@@ -213,6 +215,7 @@ export class MistakesService {
     return row
       ? speakingObservations({
           ...row,
+          freeAnswer: !isScriptedSpeakingTask(row.exercise.taskType),
           exerciseTitle: row.exercise.title,
           targetText: row.exercise.targetText,
           setKey: row.exercise.practiceSet?.id ?? null,

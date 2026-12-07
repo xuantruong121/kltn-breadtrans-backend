@@ -45,6 +45,46 @@ describe('speaking practice assessment mode', () => {
     expect(fb.suggestions.join(' ')).toMatch(/84 từ\/phút/);
   });
 
+  it('free-answer feedback carries Azure per-word scores and lists words under 80', () => {
+    const fb = unscriptedPracticeFeedback({
+      ...evidence,
+      transcript: 'The city to start at five in the evening.',
+      wordScores: [
+        { word: 'The', accuracyScore: 96 },
+        { word: 'city', accuracyScore: 71.4 },
+        { word: 'to', accuracyScore: 98 },
+        { word: 'start', accuracyScore: 52 },
+        { word: 'city', accuracyScore: 60 },
+      ],
+    });
+    expect(fb.words).toEqual([
+      { word: 'The', accuracyScore: 96, errorType: 'None', isCorrect: true },
+      { word: 'city', accuracyScore: 71, errorType: 'None', isCorrect: false },
+      { word: 'to', accuracyScore: 98, errorType: 'None', isCorrect: true },
+      { word: 'start', accuracyScore: 52, errorType: 'None', isCorrect: false },
+      { word: 'city', accuracyScore: 60, errorType: 'None', isCorrect: false },
+    ]);
+    // Once per word, in speaking order, with the score of its first occurrence.
+    expect(fb.problematicWords).toEqual(['city', 'start']);
+    expect(fb.suggestions.join(' ')).toMatch(/"city" \(71%\), "start" \(52%\)/);
+  });
+
+  it('seven weak words list at most five', () => {
+    const fb = unscriptedPracticeFeedback({
+      ...evidence,
+      wordScores: 'abcdefg'
+        .split('')
+        .map((word) => ({ word, accuracyScore: 40 })),
+    });
+    expect(fb.problematicWords).toHaveLength(5);
+  });
+
+  it('without per-word scores the feedback has no word list, as before', () => {
+    const fb = unscriptedPracticeFeedback(evidence);
+    expect(fb).not.toHaveProperty('words');
+    expect(fb.problematicWords).toEqual([]);
+  });
+
   it('a read-aloud task keeps the scripted assessment against its text', async () => {
     const ai = {
       assessPronunciation: jest.fn().mockResolvedValue({ overallScore: 8 }),

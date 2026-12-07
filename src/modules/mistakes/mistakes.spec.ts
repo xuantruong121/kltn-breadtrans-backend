@@ -278,6 +278,16 @@ describe('mistake-extract.logic', () => {
       expect(recording([], { aiFeedback: { words: undefined } })).toEqual([]);
     });
 
+    it('a free answer with the words Azure heard still gives nothing', () => {
+      // Since 2026-12-07 a free answer carries per-word scores of what was said.
+      const heard = [
+        { word: 'The', accuracyScore: 96, errorType: 'None' },
+        { word: 'start', accuracyScore: 40, errorType: 'None' },
+      ];
+      expect(recording(heard, { freeAnswer: true })).toEqual([]);
+      expect(recording(heard, { freeAnswer: false })).toHaveLength(1);
+    });
+
     it('without a set, the exercise title names the row', () => {
       const obs = recording([{ word: 'show', accuracyScore: 20 }], {
         setKey: null,

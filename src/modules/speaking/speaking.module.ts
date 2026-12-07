@@ -10,6 +10,7 @@ import { SpeakingReconciliationScheduler } from './speaking-reconciliation.sched
 import { SpeakingEventsSubscriberService } from './speaking-events-subscriber.service';
 import { SubscriptionModule } from '../subscription/subscription.module';
 import { SpeakingContentAccessService } from './speaking-content-access.service';
+import { WordIpaService } from './word-ipa.service';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { SpeakingContentAccessService } from './speaking-content-access.service'
     SpeakingReconciliationScheduler,
     SpeakingEventsSubscriberService,
     SpeakingContentAccessService,
+    WordIpaService,
   ],
   exports: [
     SpeakingService,
