@@ -35,6 +35,9 @@ export type DailyPracticeCandidate = {
   practicedBeforeToday: boolean;
   /** Speaking task type, so a quest can pick the kind it counts; null for quizzes. */
   taskType?: string | null;
+  /** Speaking practice set and the exercise's place in it ("Câu 2/5"); null for a stand-alone exercise or a quiz. */
+  setId?: string | null;
+  setOrder?: number | null;
 };
 
 export function resolveDailyPracticeRoute(
@@ -196,6 +199,34 @@ function seededOffset(seed: string, length: number): number {
   return hash % length;
 }
 
+/**
+ * A Speaking exercise belongs to a set of five read in order ("Câu 1/5").
+ * The pick above is spread over every exercise, so it can land on any place in
+ * a set; a learner who opens it expects the set to start at its beginning.
+ * Returns the first exercise of the picked one's set that is not done yet (the
+ * first one when all are done), within the same access (locked or not).
+ */
+export function startOfSet<T extends CandidateInput>(
+  selected: T,
+  candidates: T[],
+): T {
+  if (!selected.setId) return selected;
+  const sameSet = candidates
+    .filter(
+      (item) =>
+        item.setId === selected.setId &&
+        item.isLocked === selected.isLocked &&
+        typeof item.setOrder === 'number',
+    )
+    .sort((a, b) => (a.setOrder ?? 0) - (b.setOrder ?? 0));
+  return (
+    sameSet.find((item) => !item.isCompleted && !item.practicedBeforeToday) ??
+    sameSet.find((item) => !item.isCompleted) ??
+    sameSet[0] ??
+    selected
+  );
+}
+
 function chooseCandidate(
   candidates: CandidateInput[],
   skill: DailyPracticeSkillProgress,
@@ -228,7 +259,8 @@ function chooseCandidate(
     `${dateKey}:${userId}:${skill.skill}`,
     ranked.length,
   );
-  const selected = ranked[offset];
+  const picked = ranked[offset];
+  const selected = picked ? startOfSet(picked, candidates) : picked;
   return selected
     ? {
         ...selected,
@@ -465,6 +497,8 @@ export class AdaptiveDailyPracticeService {
         targetText: true,
         isPremiumContent: true,
         taskType: true,
+        practiceSetId: true,
+        order: true,
         practiceSet: { select: { scope: true, level: true } },
       },
       orderBy: { id: 'asc' },
@@ -587,6 +621,8 @@ export class AdaptiveDailyPracticeService {
         isLocked: access?.isLocked ?? false,
         isCompleted: completedSpeakingIds.has(exercise.id),
         taskType: exercise.taskType ?? null,
+        setId: exercise.practiceSetId ?? null,
+        setOrder: exercise.order ?? null,
         practicedBeforeToday: practicedSpeakingIdsBeforeToday.has(exercise.id),
       });
     }

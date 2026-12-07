@@ -39,6 +39,11 @@ import {
 } from './recommendation.logic';
 import { dailyFrame, eventKey, skillDays } from './today-frame.logic';
 import {
+  QUEST_TARGET_TYPES,
+  questTargetFor,
+  type QuestTarget,
+} from './quest-target.logic';
+import {
   getLearnerDayKey,
   getLearnerDayStart,
 } from '../../common/time/business-time.util';
@@ -62,6 +67,8 @@ import {
 
 /** Extra open items offered beside the daily plan. */
 const MORE_CHOICES = 12;
+/** Open items per skill the quest buttons choose from (some are filtered out). */
+const QUEST_TARGET_POOL = 40;
 /** Vocabulary and grammar items offered beside the daily plan. */
 const FOUNDATION_ITEMS = 6;
 
@@ -198,6 +205,49 @@ export class LearningPathService {
         FOUNDATION_ITEMS,
       ),
     };
+  }
+
+  /**
+   * Where each daily-quest button opens: one exercise from the recommender, of
+   * the kind the quest counts (quest-target.logic.ts). A quest with no fitting
+   * open exercise is null and the client opens the skill's list.
+   */
+  async questTargets(
+    userId: number,
+    now = new Date(),
+  ): Promise<Record<string, QuestTarget | null>> {
+    const { catalog, learner } = await this.context(userId);
+    const events = await this.prisma.learnerProgressEvent.findMany({
+      where: { userId, createdAt: { gte: getLearnerDayStart(now) } },
+      select: { contentType: true, contentId: true },
+    });
+    const doneKeys = new Set(
+      events
+        .filter((e) => e.contentType !== 'SPEAKING_SET')
+        .map((e) => eventKey(e, catalog.setKeyOfExercise)),
+    );
+    const doneExerciseIds = new Set(
+      events
+        .filter((e) => e.contentType === 'SPEAKING_SET')
+        .map((e) => e.contentId),
+    );
+    const ranked = PRACTICE_SKILLS.flatMap((skill) =>
+      recommend(catalog.candidates, learner, {
+        limit: QUEST_TARGET_POOL,
+        skill,
+      }),
+    );
+    return Object.fromEntries(
+      QUEST_TARGET_TYPES.map((type) => [
+        type,
+        questTargetFor(
+          type,
+          ranked,
+          { doneKeys, doneExerciseIds },
+          catalog.setExercises,
+        ),
+      ]),
+    );
   }
 
   /** The path of a learner past Mất gốc; null for a Mất gốc learner. */

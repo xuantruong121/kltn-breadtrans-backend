@@ -3,6 +3,7 @@ import {
   buildDailyPracticePlan,
   DailyPracticeSkillProgress,
   resolveDailyPracticeRoute,
+  startOfSet,
 } from './adaptive-daily-practice.service';
 import { DailyPracticeCandidate } from './adaptive-daily-practice.service';
 
@@ -297,5 +298,63 @@ describe('AdaptiveDailyPracticeService content it may suggest', () => {
         },
       }),
     );
+  });
+});
+
+describe('Speaking set start', () => {
+  const inSet = (
+    id: number,
+    order: number,
+    o: Partial<DailyPracticeCandidate> = {},
+  ) => candidate('SPEAKING', id, { setId: 'set-a', setOrder: order, ...o });
+  const set = (o: Record<number, Partial<DailyPracticeCandidate>> = {}) =>
+    [1, 2, 3, 4, 5].map((n) => inSet(100 + n, n, o[n] ?? {}));
+
+  it('opens a set at its first exercise whatever place the pick landed on', () => {
+    const candidates = set();
+    for (const landed of candidates)
+      expect(startOfSet(landed, candidates).exerciseId).toBe(101);
+  });
+
+  it('resumes at the first exercise not done yet', () => {
+    const candidates = set({
+      1: { isCompleted: true, practicedBeforeToday: true },
+      2: { isCompleted: true },
+    });
+    expect(startOfSet(candidates[4], candidates).exerciseId).toBe(103);
+  });
+
+  it('goes back to the first one when the whole set is done', () => {
+    const done = { isCompleted: true, practicedBeforeToday: true };
+    const candidates = set({ 1: done, 2: done, 3: done, 4: done, 5: done });
+    expect(startOfSet(candidates[2], candidates).exerciseId).toBe(101);
+  });
+
+  it('leaves a stand-alone exercise and other sets alone', () => {
+    const alone = candidate('SPEAKING', 9);
+    expect(startOfSet(alone, [alone, ...set()])).toBe(alone);
+    const other = candidate('SPEAKING', 205, { setId: 'set-b', setOrder: 5 });
+    const otherFirst = candidate('SPEAKING', 201, {
+      setId: 'set-b',
+      setOrder: 1,
+    });
+    expect(startOfSet(other, [...set(), other, otherFirst]).exerciseId).toBe(
+      201,
+    );
+  });
+
+  it('keeps the plan on the first exercise of the set for the day', () => {
+    const candidates = set();
+    const skills = [skill('SPEAKING'), skill('LISTENING'), skill('READING')];
+    for (const userId of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const plan = buildDailyPracticePlan(
+        userId,
+        '2026-12-07',
+        skills,
+        candidates,
+      );
+      const speaking = plan.items.find((item) => item.skill === 'SPEAKING');
+      if (speaking) expect(speaking.route).toBe('/speaking/101');
+    }
   });
 });
