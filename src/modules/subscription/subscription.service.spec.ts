@@ -4,6 +4,7 @@ import {
   PlanFeatureKey,
   PlanStatus,
   PlanVersionStatus,
+  SubscriptionSource,
   SubscriptionStatus,
 } from '@prisma/client';
 import { SubscriptionService } from './subscription.service';
@@ -104,6 +105,7 @@ describe('SubscriptionService', () => {
         startsAt: new Date('2026-10-01T00:00:00.000Z'),
         endsAt: new Date('2026-11-01T00:00:00.000Z'),
         status: SubscriptionStatus.ACTIVE,
+        source: SubscriptionSource.ADMIN,
         planVersion: paidVersion(3),
       },
     ]);
@@ -116,6 +118,7 @@ describe('SubscriptionService', () => {
     expect(result.planVersion.version).toBe(3);
     expect(result.isPaid).toBe(true);
     expect(result.subscription?.id).toBe(99);
+    expect(result.subscription?.source).toBe('ADMIN');
     expect(result.entitlements).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

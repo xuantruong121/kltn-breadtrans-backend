@@ -14,6 +14,7 @@ import {
   PlanStatus,
   PlanVersionStatus,
   Prisma,
+  SubscriptionSource,
   SubscriptionStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -89,6 +90,8 @@ export interface EffectivePlan {
     startsAt: Date;
     endsAt: Date;
     status: SubscriptionStatus;
+    /** How the plan was obtained: bought, admin grant, trial, referral, shop. */
+    source: SubscriptionSource;
   } | null;
   entitlements: EffectivePlanEntitlement[];
 }
@@ -175,6 +178,7 @@ export class SubscriptionService {
         startsAt: subscription.startsAt,
         endsAt: subscription.endsAt,
         status: subscription.status,
+        source: subscription.source,
       });
     }
 
