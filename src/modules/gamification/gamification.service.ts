@@ -84,15 +84,20 @@ export function getTodayDateKey(timeZone = 'Asia/Ho_Chi_Minh'): string {
   return formatter.format(new Date());
 }
 
-export const SATIETY_DECAY_INTERVAL_HOURS = 2;
-export const SATIETY_DECAY_AMOUNT = 8;
+// Each stat falls one point at a time so a bar slides down instead of dropping
+// in lumps (owner 2026-12-07). Rates are unchanged: satiety 8 per 2 hours,
+// happiness 5 per 24 hours, health 5 per 6 hours.
+export const SATIETY_DECAY_INTERVAL_MINUTES = 15;
+export const SATIETY_DECAY_AMOUNT = 1;
 
-export const HAPPINESS_DECAY_INTERVAL_HOURS = 24;
-export const HAPPINESS_DECAY_AMOUNT = 5;
+export const HAPPINESS_DECAY_INTERVAL_MINUTES = 288;
+export const HAPPINESS_DECAY_AMOUNT = 1;
 
 export const STARVATION_THRESHOLD = 20;
-export const HEALTH_DECAY_INTERVAL_HOURS = 6;
-export const HEALTH_DECAY_AMOUNT = 5;
+export const HEALTH_DECAY_INTERVAL_MINUTES = 72;
+export const HEALTH_DECAY_AMOUNT = 1;
+
+const MINUTE_MS = 60 * 1000;
 
 export const FEED_COST_TIERS = [10, 20, 30] as const;
 
@@ -163,11 +168,10 @@ export function normalizeSpeciesPetState(
   if (Number.isFinite(raw?.satiety)) {
     satiety = Math.min(100, Math.max(0, Math.floor(raw.satiety)));
   } else if (effectiveLastFedAt) {
-    const hoursSinceLastFed = Math.max(
+    const minutesSinceLastFed = Math.max(
       0,
       Math.floor(
-        (now.getTime() - new Date(effectiveLastFedAt).getTime()) /
-          (1000 * 60 * 60),
+        (now.getTime() - new Date(effectiveLastFedAt).getTime()) / MINUTE_MS,
       ),
     );
     satiety = Math.min(
@@ -175,7 +179,7 @@ export function normalizeSpeciesPetState(
       Math.max(
         0,
         100 -
-          Math.floor(hoursSinceLastFed / SATIETY_DECAY_INTERVAL_HOURS) *
+          Math.floor(minutesSinceLastFed / SATIETY_DECAY_INTERVAL_MINUTES) *
             SATIETY_DECAY_AMOUNT,
       ),
     );
@@ -218,8 +222,6 @@ export function normalizeSpeciesPetState(
   };
 }
 
-const HOUR_MS = 60 * 60 * 1000;
-
 function isoToMs(value: unknown): number | null {
   if (typeof value !== 'string') return null;
   const ms = new Date(value).getTime();
@@ -232,9 +234,10 @@ function isoToMs(value: unknown): number | null {
  * Each stat keeps its own clock and moves it by whole steps only, so the part
  * of a step not yet elapsed is never lost however often the pet is opened
  * (owner 2026-11-29: opening the pet used to reset the clock, so a pet opened
- * every few hours never lost health or happiness). Satiety falls 8 every 2
- * hours; happiness 5 every 24 hours; health 5 every 6 hours, counted from the
- * moment satiety went under 20 and only while it stays there.
+ * every few hours never lost health or happiness). A step is one point:
+ * satiety every 15 minutes (8 per 2 hours); happiness every 288 minutes (5 per
+ * 24 hours); health every 72 minutes (5 per 6 hours), counted from the moment
+ * satiety went under 20 and only while it stays there.
  */
 export function reconcilePetDecay(
   state: SpeciesPetState,
@@ -247,7 +250,9 @@ export function reconcilePetDecay(
     return { state: updated, changed: false };
   }
 
-  const satietyStepMs = SATIETY_DECAY_INTERVAL_HOURS * HOUR_MS;
+  const satietyStepMs = SATIETY_DECAY_INTERVAL_MINUTES * MINUTE_MS;
+  const happinessStepMs = HAPPINESS_DECAY_INTERVAL_MINUTES * MINUTE_MS;
+  const healthStepMs = HEALTH_DECAY_INTERVAL_MINUTES * MINUTE_MS;
   const initialSatiety = updated.satiety;
   let changed = false;
 
@@ -269,9 +274,7 @@ export function reconcilePetDecay(
   const happinessFrom = isoToMs(updated.happinessUpdatedAt) ?? anchorMs;
   const happinessSteps =
     nowMs > happinessFrom
-      ? Math.floor(
-          (nowMs - happinessFrom) / (HAPPINESS_DECAY_INTERVAL_HOURS * HOUR_MS),
-        )
+      ? Math.floor((nowMs - happinessFrom) / happinessStepMs)
       : 0;
   if (happinessSteps > 0) {
     updated.happiness = Math.min(
@@ -280,7 +283,7 @@ export function reconcilePetDecay(
     );
   }
   const happinessClock = new Date(
-    happinessFrom + happinessSteps * HAPPINESS_DECAY_INTERVAL_HOURS * HOUR_MS,
+    happinessFrom + happinessSteps * happinessStepMs,
   ).toISOString();
   if (updated.happinessUpdatedAt !== happinessClock) {
     updated.happinessUpdatedAt = happinessClock;
@@ -300,9 +303,7 @@ export function reconcilePetDecay(
     healthFrom = anchorMs + stepsToStarvation * satietyStepMs;
   }
   if (nowMs >= healthFrom) {
-    const healthSteps = Math.floor(
-      (nowMs - healthFrom) / (HEALTH_DECAY_INTERVAL_HOURS * HOUR_MS),
-    );
+    const healthSteps = Math.floor((nowMs - healthFrom) / healthStepMs);
     if (healthSteps > 0) {
       updated.health = Math.min(
         100,
@@ -310,7 +311,7 @@ export function reconcilePetDecay(
       );
     }
     const healthClock = new Date(
-      healthFrom + healthSteps * HEALTH_DECAY_INTERVAL_HOURS * HOUR_MS,
+      healthFrom + healthSteps * healthStepMs,
     ).toISOString();
     if (updated.healthUpdatedAt !== healthClock) {
       updated.healthUpdatedAt = healthClock;
