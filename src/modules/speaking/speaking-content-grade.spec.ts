@@ -128,8 +128,147 @@ describe('free speaking answer content', () => {
     expect(request.responseSchema.required).toEqual([
       'taskRelevance',
       'contentScore',
+      'grammar',
       'comment',
     ]);
+    expect(request.systemInstruction).toMatch(/CLEAR_ERRORS/);
+    expect(request.systemInstruction).toMatch(/correctedSentence/);
+  });
+
+  // Owner 2026-12-07: "What time does the city tour start?" answered with
+  // "The city to start at 5:00. In the evening." scored content 8.
+  const tourTask = {
+    taskType: 'RESPOND_TO_QUESTION',
+    targetText: 'What time does the city tour start?',
+  };
+  const tourSpeech: PronunciationFeedback = {
+    ...pronunciation,
+    overallScore: 8.7,
+    transcript: 'The city to start at 5:00. In the evening.',
+  };
+  const tourReply = (o: Record<string, unknown>) =>
+    reply({
+      taskRelevance: 'ON_TASK',
+      contentScore: 8,
+      comment:
+        'Bạn đã trả lời đúng giờ khởi hành, cần sửa lại câu cho đúng ngữ pháp.',
+      ...o,
+    });
+
+  it('a clearly broken sentence keeps content at 6 at most', async () => {
+    const fb = await gradeFreeAnswerContent(
+      tourReply({
+        grammar: 'CLEAR_ERRORS',
+        correctedSentence: 'The city tour starts at 5:00 in the evening.',
+      }),
+      tourTask,
+      tourSpeech,
+    );
+    expect(fb.contentScore).toBe(6);
+    expect(fb.overallScore).toBe(7.4);
+    expect(fb.contentGrammar).toBe('CLEAR_ERRORS');
+    expect(fb.feedback).toMatch(/nội dung tối đa 6 vì câu chính sai ngữ pháp/);
+    expect(fb.correctedSentence).toBe(
+      'The city tour starts at 5:00 in the evening.',
+    );
+  });
+
+  it('a clear error already scored 5 is not changed and is not blamed on the cap', async () => {
+    const fb = await gradeFreeAnswerContent(
+      tourReply({ contentScore: 5, grammar: 'CLEAR_ERRORS' }),
+      tourTask,
+      tourSpeech,
+    );
+    expect(fb.contentScore).toBe(5);
+    expect(fb.feedback).not.toMatch(/tối đa 6/);
+  });
+
+  it('a correct or slightly flawed sentence keeps its content score', async () => {
+    for (const grammar of ['OK', 'MINOR_ERRORS']) {
+      const fb = await gradeFreeAnswerContent(
+        tourReply({ grammar }),
+        tourTask,
+        tourSpeech,
+      );
+      expect(fb.contentScore).toBe(8);
+      expect(fb.contentGrammar).toBe(grammar);
+      expect(fb.feedback).not.toMatch(/tối đa 6/);
+    }
+  });
+
+  it('a missing or unknown grammar level does not cap and does not fail the grade', async () => {
+    for (const extra of [{}, { grammar: 'WEIRD' }, { grammar: 5 }]) {
+      const fb = await gradeFreeAnswerContent(
+        tourReply(extra),
+        tourTask,
+        tourSpeech,
+      );
+      expect(fb.contentStatus).toBe('GRADED');
+      expect(fb.contentScore).toBe(8);
+      expect(fb.contentGrammar).toBeUndefined();
+    }
+  });
+
+  it('an off-topic answer still scores 2 at most and totals 3 at most', async () => {
+    const fb = await gradeFreeAnswerContent(
+      tourReply({
+        taskRelevance: 'OFF_TOPIC',
+        contentScore: 9,
+        grammar: 'CLEAR_ERRORS',
+      }),
+      tourTask,
+      tourSpeech,
+    );
+    expect(fb.contentScore).toBe(2);
+    expect(fb.overallScore).toBe(3);
+    expect(fb.feedback).not.toMatch(/tối đa 6/);
+  });
+
+  it('an off-topic answer gets no corrected sentence (the model would invent an answer)', async () => {
+    // Live probe 2026-12-07: "I like pizza." came back with "…starts at nine in the morning."
+    const fb = await gradeFreeAnswerContent(
+      tourReply({
+        taskRelevance: 'OFF_TOPIC',
+        contentScore: 1,
+        grammar: 'OK',
+        correctedSentence: 'The city tour starts at nine in the morning.',
+      }),
+      tourTask,
+      { ...tourSpeech, transcript: 'I like pizza.' },
+    );
+    expect(fb.correctedSentence).toBeUndefined();
+  });
+
+  it('the corrected sentence is kept only when it is a real, different sentence', () => {
+    const grade = (corrected: unknown) =>
+      parseSpeakingContentGrade(
+        JSON.stringify({
+          taskRelevance: 'ON_TASK',
+          contentScore: 8,
+          grammar: 'OK',
+          comment: 'Câu trả lời đúng yêu cầu của đề.',
+          correctedSentence: corrected,
+        }),
+        'The city to start at 5:00. In the evening.',
+      );
+    const corrected = (value: unknown) => {
+      const g = grade(value);
+      return g.status === 'GRADED' ? g.correctedSentence : 'UNAVAILABLE';
+    };
+    expect(corrected('  The city tour starts at 5:00 in the evening.  ')).toBe(
+      'The city tour starts at 5:00 in the evening.',
+    );
+    // The same words as heard, only punctuation or case differ.
+    expect(
+      corrected('the city to start at 5:00 in the evening'),
+    ).toBeUndefined();
+    expect(corrected('')).toBeUndefined();
+    expect(corrected(undefined)).toBeUndefined();
+    expect(corrected(42)).toBeUndefined();
+    expect(corrected('12345 !!!')).toBeUndefined();
+    expect(corrected('word '.repeat(80))).toBeUndefined();
+    // A bad correction never turns a valid grade into UNAVAILABLE.
+    expect(grade('').status).toBe('GRADED');
   });
 
   it('combines with a cap under content 3', () => {
