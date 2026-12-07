@@ -11,6 +11,7 @@ import {
   Prisma,
   Role,
   SubscriptionEventType,
+  SubscriptionSource,
   SubscriptionStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -251,6 +252,7 @@ export class SubscriptionAdminService {
           planVersionId: planVersion.id,
           planPurchaseId: null,
           status: SubscriptionStatus.ACTIVE,
+          source: SubscriptionSource.ADMIN,
           startsAt,
           endsAt,
         },

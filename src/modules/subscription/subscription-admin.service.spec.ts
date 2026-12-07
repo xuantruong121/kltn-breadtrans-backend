@@ -202,6 +202,7 @@ describe('SubscriptionAdminService', () => {
           planVersionId: 101,
           planPurchaseId: null, // Hard gate: no payment created!
           status: SubscriptionStatus.ACTIVE,
+          source: 'ADMIN', // the learner's Gói của tôi reads this
         }),
       });
 

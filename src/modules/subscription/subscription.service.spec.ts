@@ -97,6 +97,41 @@ describe('SubscriptionService', () => {
     );
   });
 
+  it('reports a gift stored with the old default (PURCHASE, no payment) as ADMIN', async () => {
+    const prisma = makePrisma();
+    prisma.subscription.findMany.mockResolvedValue([
+      {
+        id: 98,
+        startsAt: new Date('2026-10-01T00:00:00.000Z'),
+        endsAt: new Date('2026-11-01T00:00:00.000Z'),
+        status: SubscriptionStatus.ACTIVE,
+        source: SubscriptionSource.PURCHASE,
+        planPurchaseId: null,
+        planVersion: paidVersion(3),
+      },
+    ]);
+    const result = await new SubscriptionService(
+      prisma as never,
+    ).resolveEffectivePlan(7, now);
+    expect(result.subscription?.source).toBe('ADMIN');
+
+    prisma.subscription.findMany.mockResolvedValue([
+      {
+        id: 97,
+        startsAt: new Date('2026-10-01T00:00:00.000Z'),
+        endsAt: new Date('2026-11-01T00:00:00.000Z'),
+        status: SubscriptionStatus.ACTIVE,
+        source: SubscriptionSource.PURCHASE,
+        planPurchaseId: 5,
+        planVersion: paidVersion(3),
+      },
+    ]);
+    const bought = await new SubscriptionService(
+      prisma as never,
+    ).resolveEffectivePlan(7, now);
+    expect(bought.subscription?.source).toBe('PURCHASE');
+  });
+
   it('resolves an active paid subscription and its snapshot version', async () => {
     const prisma = makePrisma();
     prisma.subscription.findMany.mockResolvedValue([
