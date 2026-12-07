@@ -41,7 +41,7 @@ export const WEEKLY_QUESTS = [
   {
     type: 'WEEKLY_EXERCISES' as WeeklyQuestType,
     title: 'Hoàn thành 10 bài luyện',
-    description: 'Bài luyện Nghe, Nói, Đọc, Viết có thưởng',
+    description: 'Mười bài khác nhau trong tuần, mỗi bài đạt từ 50%',
     targetValue: 10,
     rewardXP: 0,
     rewardBanh: 30,

@@ -33,7 +33,7 @@ export const DAILY_QUEST_POOL: readonly DailyQuestDefinition[] = [
   {
     type: 'DO_LISTENING',
     title: 'Luyện nghe 1 bài',
-    description: 'Hoàn thành một bài luyện Nghe',
+    description: 'Hoàn thành một bài luyện Nghe, đúng từ 50%',
     targetValue: 1,
     rewardXP: 20,
     rewardBanh: 8,
@@ -41,7 +41,8 @@ export const DAILY_QUEST_POOL: readonly DailyQuestDefinition[] = [
   {
     type: 'DO_READING',
     title: 'Luyện đọc hiểu 1 bài',
-    description: 'Hoàn thành một bài Đọc hiểu (bài Ngữ pháp không tính)',
+    description:
+      'Hoàn thành một bài Đọc hiểu, đúng từ 50% (bài Ngữ pháp không tính)',
     targetValue: 1,
     rewardXP: 20,
     rewardBanh: 8,
@@ -50,7 +51,7 @@ export const DAILY_QUEST_POOL: readonly DailyQuestDefinition[] = [
     type: 'DO_WRITING',
     title: 'Luyện viết 1 bài',
     description:
-      'Hoàn thành một bài luyện Viết: chấm một tranh, hoặc chấm đủ mọi câu của bài email, dịch câu',
+      'Hoàn thành một bài luyện Viết đạt từ 50%: chấm một tranh, hoặc chấm đủ mọi câu của bài email, dịch câu',
     targetValue: 1,
     rewardXP: 20,
     rewardBanh: 8,
@@ -59,7 +60,7 @@ export const DAILY_QUEST_POOL: readonly DailyQuestDefinition[] = [
     type: 'DO_SPEAKING',
     title: 'Luyện Speaking',
     description:
-      'Nộp một bài nói tự do: trả lời câu hỏi, tả tranh hoặc nêu ý kiến',
+      'Nộp một bài nói tự do đạt từ 5/10: trả lời câu hỏi, tả tranh hoặc nêu ý kiến',
     targetValue: 1,
     rewardXP: 25,
     rewardBanh: 10,
@@ -67,7 +68,8 @@ export const DAILY_QUEST_POOL: readonly DailyQuestDefinition[] = [
   {
     type: 'PRACTICE_SPEAKING',
     title: 'Thực hành phát âm',
-    description: 'Hoàn thành 3 bài đọc to hoặc luyện phát âm',
+    description:
+      'Hoàn thành 3 bài đọc to hoặc luyện phát âm khác nhau, mỗi bài từ 5/10',
     targetValue: 3,
     rewardXP: 25,
     rewardBanh: 10,
@@ -123,11 +125,37 @@ export function questsForDay(
   return picked;
 }
 
-/** Quests a finished rewarded quiz advances. */
+/**
+ * A practice advances a quest only when it was really done (owner 2026-12-07):
+ * at least this percent. A Listening quiz with every question skipped, or a
+ * Speaking answer scored 0.1, used to finish a quest. XP, Bánh Mì and the
+ * learning history are not affected, and nor is "Làm đúng 100%" (it needs
+ * 100). The Frontend keeps the same number (lib/gamification/questThreshold.ts).
+ */
+export const QUEST_MIN_PERCENT = 50;
+
+/** `percent` 0-100: Listening, Reading and Writing practice. */
+export function meetsQuestThreshold(percent: number): boolean {
+  return Number.isFinite(percent) && percent >= QUEST_MIN_PERCENT;
+}
+
+/**
+ * Speaking `overallScore`: 0-10, or a percent in older rows (the same two
+ * scales the reward code already tells apart by "greater than 10").
+ */
+export function speakingMeetsQuestThreshold(overallScore: number): boolean {
+  if (!Number.isFinite(overallScore)) return false;
+  return meetsQuestThreshold(
+    overallScore > 10 ? overallScore : overallScore * 10,
+  );
+}
+
+/** Quests a finished rewarded quiz advances; none when it was not really done. */
 export function questTypesForQuiz(
   quizType: string | undefined,
   score: number,
 ): DailyQuestType[] {
+  if (!meetsQuestThreshold(score)) return [];
   const types: DailyQuestType[] = [];
   if (quizType === 'LISTENING_PRACTICE') types.push('DO_LISTENING');
   if (quizType === 'BILINGUAL_READING') types.push('DO_READING');
@@ -146,8 +174,9 @@ const PRONUNCIATION_TASKS = ['READ_ALOUD', 'PRONUNCIATION_DRILL'];
 /** The one speaking quest a rewarded speaking exercise advances. */
 export function questTypeForSpeaking(
   taskType: string | null | undefined,
+  overallScore: number,
 ): DailyQuestType | null {
-  if (!taskType) return null;
+  if (!taskType || !speakingMeetsQuestThreshold(overallScore)) return null;
   return PRONUNCIATION_TASKS.includes(taskType)
     ? 'PRACTICE_SPEAKING'
     : 'DO_SPEAKING';
