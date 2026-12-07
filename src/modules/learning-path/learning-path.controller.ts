@@ -169,6 +169,20 @@ export class LearningPathController {
     return this.learningPath.today(req.user.id);
   }
 
+  @Get('quest-targets')
+  @ApiOperation({
+    summary: 'Nút nhiệm vụ hằng ngày mở bài nào',
+    description:
+      'Mỗi loại nhiệm vụ trả một bài do bộ gợi ý chọn, đúng loại bài mà nhiệm vụ tính (Nói: bài đọc to hoặc nói tự do, mở ở bài chưa làm hôm nay đầu tiên của bộ). `null` khi không còn bài mở được: client mở danh sách kỹ năng.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Bản đồ loại nhiệm vụ → { route, title, skill } hoặc null.',
+  })
+  questTargets(@Request() req: { user: { id: number } }) {
+    return this.learningPath.questTargets(req.user.id);
+  }
+
   @Get('skills/:skill/recommended')
   @ApiOperation({
     summary: 'Đề xuất cho bạn theo kỹ năng (gồm bài còn khóa và lý do)',

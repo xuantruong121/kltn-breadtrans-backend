@@ -73,6 +73,8 @@ export type Catalog = {
   candidates: Candidate[];
   /** Speaking exercise id -> its set's first exercise id (the set's key). */
   setKeyOfExercise: Map<number, number>;
+  /** A set's exercises in order, by its first exercise id (the candidate id). */
+  setExercises: Map<number, { id: number; taskType: string | null }[]>;
 };
 
 export async function loadCandidates(
@@ -125,6 +127,11 @@ export async function loadCandidates(
 
   const out: Candidate[] = [];
   const setKeyOfExercise = new Map<number, number>();
+  /** A set's exercises in order, by its first exercise id (the candidate id). */
+  const setExercises = new Map<
+    number,
+    { id: number; taskType: string | null }[]
+  >();
   for (const q of quizzes) {
     const skill = QUIZ_SKILL[q.type];
     const level = q.practiceLevel;
@@ -152,6 +159,13 @@ export async function loadCandidates(
     const first = set.exercises[0];
     if (!first) continue;
     for (const e of set.exercises) setKeyOfExercise.set(e.id, first.id);
+    setExercises.set(
+      first.id,
+      set.exercises.map((e) => ({
+        id: e.id,
+        taskType: e.taskType === null ? null : String(e.taskType),
+      })),
+    );
     const requiredPlan = requiredPracticePlan('SPEAKING', level);
     out.push({
       type: 'SPEAKING_SET',
@@ -169,7 +183,7 @@ export async function loadCandidates(
       minutes: MINUTES.SPEAKING,
     });
   }
-  return { candidates: out, setKeyOfExercise };
+  return { candidates: out, setKeyOfExercise, setExercises };
 }
 
 export async function loadLearnerState(

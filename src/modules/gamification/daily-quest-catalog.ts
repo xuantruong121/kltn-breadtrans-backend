@@ -169,7 +169,7 @@ export function questTypesForQuiz(
   return types;
 }
 
-const PRONUNCIATION_TASKS = ['READ_ALOUD', 'PRONUNCIATION_DRILL'];
+export const PRONUNCIATION_TASKS = ['READ_ALOUD', 'PRONUNCIATION_DRILL'];
 
 /** The one speaking quest a rewarded speaking exercise advances. */
 export function questTypeForSpeaking(
