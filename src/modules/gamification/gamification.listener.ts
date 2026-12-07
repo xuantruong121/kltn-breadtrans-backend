@@ -1,6 +1,12 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { RewardEligibilityService } from './reward-eligibility';
-import { questTypeForSpeaking, questTypesForQuiz } from './daily-quest-catalog';
+import {
+  meetsQuestThreshold,
+  questTypeForSpeaking,
+  questTypesForQuiz,
+  speakingMeetsQuestThreshold,
+} from './daily-quest-catalog';
+import { quizCreditScope, speakingCreditScope } from './quest-credit.logic';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { Prisma, QuizType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -129,10 +135,18 @@ export class GamificationListener {
         questTypesForQuiz(payload.quizType, Number(payload.scorePercent ?? 0)),
         today,
       );
-      await this.gamificationService.advanceWeeklyExercises(
-        payload.userId,
-        today,
-      );
+      // The week's "10 bài": a different exercise each time, and only one
+      // that was really done (owner 2026-12-07).
+      if (
+        payload.quizId &&
+        meetsQuestThreshold(Number(payload.scorePercent ?? 0))
+      ) {
+        await this.gamificationService.creditWeeklyExercise(
+          payload.userId,
+          quizCreditScope(payload.quizId, payload.questionId),
+          today,
+        );
+      }
     } catch (error) {
       this.logger.error(
         `Failed to handle gamification for user ${payload.userId}`,
@@ -356,7 +370,11 @@ export class GamificationListener {
               select: { taskType: true },
             })
           : null;
-      const questType = questTypeForSpeaking(exercise?.taskType);
+      // Only a really done answer advances a quest (owner 2026-12-07).
+      const questType = questTypeForSpeaking(
+        exercise?.taskType,
+        payload.overallScore,
+      );
       const activeQuests = questType
         ? (
             await this.gamificationService.assignedQuests(payload.userId, today)
@@ -391,6 +409,17 @@ export class GamificationListener {
           'QUEST',
           questRef,
           async (tx) => {
+            // Read-aloud counts 3 DIFFERENT exercises a day; a repeat adds nothing.
+            if (quest.type === 'PRACTICE_SPEAKING' && payload.exerciseId) {
+              await this.gamificationService.creditPronunciation(
+                payload.userId,
+                speakingCreditScope(payload.exerciseId),
+                quest,
+                today,
+                tx,
+              );
+              return;
+            }
             await this.gamificationService.advanceDailyQuestAndGrantRewardsTx(
               payload.userId,
               quest,
@@ -401,16 +430,22 @@ export class GamificationListener {
           },
         );
       }
-      // The week's exercise count, once per submission like the effects above.
-      if (payload.submissionId) {
+      // The week's exercise count, once per submission like the effects above:
+      // a different exercise each time, and only one that was really done.
+      if (
+        payload.submissionId &&
+        payload.exerciseId &&
+        speakingMeetsQuestThreshold(payload.overallScore)
+      ) {
         await this.executeRewardEffect(
           payload.submissionId,
           payload.userId,
           'QUEST',
           `weekly:speaking:${payload.submissionId}`,
           async (tx) => {
-            await this.gamificationService.advanceWeeklyExercises(
+            await this.gamificationService.creditWeeklyExercise(
               payload.userId,
+              speakingCreditScope(payload.exerciseId as number),
               today,
               tx,
             );

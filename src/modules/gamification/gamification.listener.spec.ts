@@ -26,6 +26,8 @@ describe('GamificationListener', () => {
     advanceAssignedQuests: jest.Mock;
     assignedQuests: jest.Mock;
     advanceWeeklyExercises: jest.Mock;
+    creditWeeklyExercise: jest.Mock;
+    creditPronunciation: jest.Mock;
     syncWeeklyStudyDays: jest.Mock;
     awardPetStudyExp: jest.Mock;
   };
@@ -90,6 +92,8 @@ describe('GamificationListener', () => {
       }),
       advanceAssignedQuests: jest.fn().mockResolvedValue(undefined),
       advanceWeeklyExercises: jest.fn().mockResolvedValue(undefined),
+      creditWeeklyExercise: jest.fn().mockResolvedValue(true),
+      creditPronunciation: jest.fn().mockResolvedValue(true),
       syncWeeklyStudyDays: jest.fn().mockResolvedValue(undefined),
       assignedQuests: jest.fn().mockResolvedValue([]),
       awardPetStudyExp: jest.fn().mockResolvedValue(10),
@@ -412,6 +416,49 @@ describe('GamificationListener', () => {
       expect(gamificationServiceMock.awardBadgeIfEarned).not.toHaveBeenCalled();
     });
 
+    // Owner 2026-12-07: a quiz with every question skipped finished the quest.
+    it('a practice under 50 percent advances no quest and not the week, but still pays XP', async () => {
+      await listener.handleQuizSubmittedEvent({
+        userId: 12,
+        quizId: 47,
+        score: 1,
+        scorePercent: 49,
+        quizType: 'LISTENING_PRACTICE',
+        isFirstSubmission: true,
+      });
+      expect(gamificationServiceMock.awardXp).toHaveBeenCalled();
+      expect(questTypesOf()).toEqual([]);
+      expect(
+        gamificationServiceMock.creditWeeklyExercise,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('a practice of 50 percent counts for the week as its quiz; a picture as its own exercise', async () => {
+      await listener.handleQuizSubmittedEvent({
+        userId: 12,
+        quizId: 48,
+        score: 5,
+        scorePercent: 50,
+        quizType: 'LISTENING_PRACTICE',
+        isFirstSubmission: false,
+      });
+      expect(
+        gamificationServiceMock.creditWeeklyExercise,
+      ).toHaveBeenLastCalledWith(12, 'QUIZ:48', expect.any(String));
+      await listener.handleQuizSubmittedEvent({
+        userId: 12,
+        quizId: 49,
+        questionId: 301,
+        score: 80,
+        scorePercent: 80,
+        quizType: 'WRITING_PICTURE',
+        isFirstSubmission: false,
+      });
+      expect(
+        gamificationServiceMock.creditWeeklyExercise,
+      ).toHaveBeenLastCalledWith(12, 'QUIZ:49:Q:301', expect.any(String));
+    });
+
     it('does not assume an event without quiz type is Listening', async () => {
       await listener.handleQuizSubmittedEvent({
         userId: 12,
@@ -501,11 +548,71 @@ describe('GamificationListener', () => {
         isSilentOrNoSpeech: false,
       });
 
-      const advanced =
-        gamificationServiceMock.advanceDailyQuestAndGrantRewardsTx.mock.calls.map(
-          (call) => (call[1] as { id: number }).id,
-        );
-      expect(advanced).toEqual([10]);
+      // The pronunciation quest counts DIFFERENT exercises, so it goes through
+      // the credit; the free-speech quest is not advanced at all.
+      expect(gamificationServiceMock.creditPronunciation).toHaveBeenCalledWith(
+        15,
+        'SPEAKING:1',
+        expect.objectContaining({ id: 10 }),
+        expect.any(String),
+        expect.anything(),
+      );
+      expect(
+        gamificationServiceMock.advanceDailyQuestAndGrantRewardsTx,
+      ).not.toHaveBeenCalled();
+    });
+
+    // Owner 2026-12-07: a quest advances only for a practice really done.
+    it('a speaking answer under 5/10 still earns XP and Bánh Mì but advances no quest', async () => {
+      prismaMock.speakingExercise.findUnique.mockResolvedValueOnce({
+        taskType: 'RESPOND_TO_QUESTION',
+      });
+      gamificationServiceMock.assignedQuests.mockResolvedValueOnce([
+        { id: 9, type: 'DO_SPEAKING', targetValue: 1 },
+      ]);
+      await listener.handleSpeakingSubmittedEvent({
+        userId: 15,
+        submissionId: 130,
+        exerciseId: 5,
+        overallScore: 4.9,
+        isSilentOrNoSpeech: false,
+      });
+      expect(gamificationServiceMock.awardXp).toHaveBeenCalled();
+      expect(gamificationServiceMock.awardSpeakingReward).toHaveBeenCalled();
+      expect(
+        gamificationServiceMock.advanceDailyQuestAndGrantRewardsTx,
+      ).not.toHaveBeenCalled();
+      expect(
+        gamificationServiceMock.creditPronunciation,
+      ).not.toHaveBeenCalled();
+      expect(
+        gamificationServiceMock.creditWeeklyExercise,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('a speaking answer of exactly 5/10 counts for the quest and the week, once per exercise', async () => {
+      prismaMock.speakingExercise.findUnique.mockResolvedValueOnce({
+        taskType: 'RESPOND_TO_QUESTION',
+      });
+      gamificationServiceMock.assignedQuests.mockResolvedValueOnce([
+        { id: 9, type: 'DO_SPEAKING', targetValue: 1 },
+      ]);
+      await listener.handleSpeakingSubmittedEvent({
+        userId: 15,
+        submissionId: 131,
+        exerciseId: 5,
+        overallScore: 5,
+        isSilentOrNoSpeech: false,
+      });
+      expect(
+        gamificationServiceMock.advanceDailyQuestAndGrantRewardsTx,
+      ).toHaveBeenCalledTimes(1);
+      expect(gamificationServiceMock.creditWeeklyExercise).toHaveBeenCalledWith(
+        15,
+        'SPEAKING:5',
+        expect.any(String),
+        expect.anything(),
+      );
     });
 
     it('treats a repeated speaking settlement as a ledger NOOP without duplicate side effects', async () => {
@@ -541,7 +648,7 @@ describe('GamificationListener', () => {
       expect(gamificationServiceMock.awardXp).toHaveBeenCalledTimes(1);
       expect(gamificationServiceMock.syncBadges).toHaveBeenCalledTimes(1);
       expect(
-        gamificationServiceMock.advanceWeeklyExercises,
+        gamificationServiceMock.creditWeeklyExercise,
       ).toHaveBeenCalledTimes(1);
       expect(gamificationServiceMock.awardPetStudyExp).toHaveBeenCalledTimes(1);
       expect(gamificationServiceMock.awardSpeakingReward).toHaveBeenCalledTimes(

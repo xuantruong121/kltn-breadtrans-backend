@@ -58,6 +58,10 @@ import {
   WEEKLY_QUESTS,
   type WeeklyQuestType,
 } from './weekly-quest.logic';
+import {
+  DAILY_PRONUNCIATION_CREDIT,
+  WEEKLY_EXERCISE_CREDIT,
+} from './quest-credit.logic';
 
 // Building an Intl.DateTimeFormat is costly and this runs several times per
 // submission; one formatter per time zone is reused (capacity profile 2026-11-09).
@@ -2391,6 +2395,76 @@ export class GamificationService {
       // finished ten exercises in one day would otherwise get nothing.
       { source: 'WEEKLY_QUEST', isCapped: false },
     );
+  }
+
+  /**
+   * The week's "10 bài" counts DIFFERENT exercises (owner 2026-12-07): the
+   * credit row is written first and only a new one advances the quest, in the
+   * same transaction, so a crash in between loses no exercise and a repeat
+   * adds nothing. `scope` names the exercise (quest-credit.logic.ts).
+   * Returns whether this exercise counted now.
+   */
+  async creditWeeklyExercise(
+    userId: number,
+    scope: string,
+    dayKey: string,
+    externalTx?: Prisma.TransactionClient,
+  ): Promise<boolean> {
+    const run = async (tx: Prisma.TransactionClient) => {
+      const { count } = await tx.questCredit.createMany({
+        data: {
+          userId,
+          kind: WEEKLY_EXERCISE_CREDIT,
+          scope,
+          periodKey: learnerWeek(dayKey).key,
+        },
+        skipDuplicates: true,
+      });
+      if (count !== 1) return false;
+      await this.advanceWeeklyExercises(userId, dayKey, tx);
+      return true;
+    };
+    return externalTx ? run(externalTx) : this.prisma.$transaction(run);
+  }
+
+  /**
+   * "Thực hành phát âm" counts 3 DIFFERENT read-aloud or drill exercises in a
+   * learner day; reading one exercise three times counts once.
+   */
+  async creditPronunciation(
+    userId: number,
+    scope: string,
+    quest: {
+      id: number;
+      title: string;
+      rewardXP: number;
+      rewardBanh: number;
+      targetValue: number;
+    },
+    dayKey: string,
+    externalTx?: Prisma.TransactionClient,
+  ): Promise<boolean> {
+    const run = async (tx: Prisma.TransactionClient) => {
+      const { count } = await tx.questCredit.createMany({
+        data: {
+          userId,
+          kind: DAILY_PRONUNCIATION_CREDIT,
+          scope,
+          periodKey: dayKey,
+        },
+        skipDuplicates: true,
+      });
+      if (count !== 1) return false;
+      await this.advanceDailyQuestAndGrantRewardsTx(
+        userId,
+        quest,
+        1,
+        dayKey,
+        tx,
+      );
+      return true;
+    };
+    return externalTx ? run(externalTx) : this.prisma.$transaction(run);
   }
 
   /**

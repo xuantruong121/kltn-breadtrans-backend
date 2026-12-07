@@ -200,6 +200,7 @@ model User {
   userGrammarRewards              UserGrammarReward[]
   userQuizRewards                 UserQuizReward[]
   userQuestionRewards             UserQuestionReward[]
+  questCredits                    QuestCredit[]
   learningActivities              LearningActivity[]
   studyTimes                      StudyTime[]
   diagnosticAttempts              DiagnosticAttempt[]
@@ -2342,6 +2343,26 @@ model UserQuestionReward {
   createdAt  DateTime @default(now())
 
   @@unique([userId, questionId])
+}
+
+/// One practice that has already advanced a quest in a period (owner 2026-12-07).
+/// The weekly "Hoàn thành 10 bài luyện" and the daily "Thực hành phát âm" count
+/// DIFFERENT exercises: the row is written first, and only a new row (not a
+/// duplicate) advances the quest, in the same transaction. Progress only,
+/// never money: Bánh Mì stays in its own ledger.
+model QuestCredit {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// WEEKLY_EXERCISE | DAILY_PRONUNCIATION
+  kind      String
+  /// QUIZ:<quizId>, QUIZ:<quizId>:Q:<questionId> (one picture) or SPEAKING:<exerciseId>
+  scope     String
+  /// The week key or the learner day key of the quest
+  periodKey String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, kind, scope, periodKey])
 }
 
 enum SupportMode {
