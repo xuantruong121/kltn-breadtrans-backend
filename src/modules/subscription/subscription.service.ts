@@ -26,6 +26,7 @@ import {
   type PracticedItem,
 } from './expiry-summary.logic';
 import { isDictationContent, type PracticeSkill } from './practice-level';
+import { effectiveSubscriptionSource } from './subscription-source.logic';
 
 type PlanVersionWithDetails = Prisma.PlanVersionGetPayload<{
   include: { plan: true; entitlements: true };
@@ -178,7 +179,7 @@ export class SubscriptionService {
         startsAt: subscription.startsAt,
         endsAt: subscription.endsAt,
         status: subscription.status,
-        source: subscription.source,
+        source: effectiveSubscriptionSource(subscription),
       });
     }
 
