@@ -18,6 +18,18 @@ export function mergeListeningContent(existing: unknown, incoming: Json): Json {
   );
   const merged: Json = { ...before, ...defined };
 
+  // "" is how the form says the picture was removed: leaving the field out
+  // keeps it. The stored description belongs to one picture only.
+  if (defined.imageUrl === '') {
+    delete merged.imageUrl;
+    delete merged.imageAlt;
+    delete merged.imagePurpose;
+  } else if (
+    defined.imageUrl !== undefined &&
+    defined.imageUrl !== before.imageUrl
+  )
+    delete merged.imageAlt;
+
   // The form edits the Vietnamese text of a structured explanation.
   if (typeof defined.explanation === 'string' && isObject(before.explanation))
     merged.explanation = { ...before.explanation, vi: defined.explanation };
