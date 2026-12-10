@@ -99,6 +99,40 @@ describe('mergeListeningContent', () => {
       }).explanation,
     ).toEqual({ vi: 'Mới', en: 'New', evidence: 'Coffee, please.' });
   });
+
+  const pictured = {
+    ...published,
+    imageAlt: 'A coffee counter',
+    imagePurpose: 'TOPIC_CONTEXT',
+  };
+
+  it('an empty imageUrl removes the picture and what described it', () => {
+    const merged = mergeListeningContent(pictured, { imageUrl: '' });
+    expect(merged).not.toHaveProperty('imageUrl');
+    expect(merged).not.toHaveProperty('imageAlt');
+    expect(merged).not.toHaveProperty('imagePurpose');
+    expect(merged.options).toEqual(published.options);
+  });
+
+  it('a new picture drops the old description', () => {
+    const merged = mergeListeningContent(pictured, {
+      imageUrl: 'https://cdn/y.png',
+    });
+    expect(merged.imageUrl).toBe('https://cdn/y.png');
+    expect(merged).not.toHaveProperty('imageAlt');
+  });
+
+  it('keeps the description when the picture is unchanged or not sent', () => {
+    expect(
+      mergeListeningContent(pictured, { imageUrl: 'https://cdn/x.png' })
+        .imageAlt,
+    ).toBe('A coffee counter');
+    expect(mergeListeningContent(pictured, { audioText: 'x' })).toMatchObject({
+      imageUrl: 'https://cdn/x.png',
+      imageAlt: 'A coffee counter',
+      imagePurpose: 'TOPIC_CONTEXT',
+    });
+  });
 });
 
 describe('spokenTextChanged', () => {
