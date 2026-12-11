@@ -1,9 +1,25 @@
-import { azureSpeechUsage, isGeminiCacheKey } from './system-costs.logic';
+import {
+  azureSpeechUsage,
+  geminiCostUsd,
+  isGeminiCacheKey,
+} from './system-costs.logic';
 import {
   azureTtsKey,
   recordAzureTts,
   spokenCharacters,
 } from '../ai/azure-usage';
+
+describe('geminiCostUsd', () => {
+  it('charges the list price of the configured model', () => {
+    expect(geminiCostUsd('gemini-3.5-flash-lite', 1_000_000, 1_000_000)).toBe(
+      2.8,
+    );
+  });
+
+  it('prices a model without a list entry as the default text model', () => {
+    expect(geminiCostUsd('gemini-unlisted', 1_000_000, 0)).toBe(0.3);
+  });
+});
 
 describe('azureSpeechUsage', () => {
   it('adds practice and diagnostic audio, and keeps seconds visible', () => {

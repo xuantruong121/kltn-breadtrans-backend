@@ -36,6 +36,7 @@ import { DEFAULT_GEMINI_TEXT_MODEL } from '../ai/gemini/gemini-model-router';
 import { azureTtsKey } from '../ai/azure-usage';
 import {
   azureSpeechUsage,
+  geminiCostUsd as geminiListCostUsd,
   isGeminiCacheKey,
   R2_FREE_GB,
 } from './system-costs.logic';
@@ -1440,12 +1441,10 @@ export class AdminService {
         if (inTok) geminiInputTokens = parseInt(inTok, 10);
         if (outTok) geminiOutputTokens = parseInt(outTok, 10);
 
-        // Flash Lite pricing: $0.075 / 1M input, $0.30 / 1M output
-        geminiCostUsd = Number(
-          (
-            (geminiInputTokens * 0.075 + geminiOutputTokens * 0.3) /
-            1000000
-          ).toFixed(6),
+        geminiCostUsd = geminiListCostUsd(
+          process.env.GEMINI_MODEL_NAME || DEFAULT_GEMINI_TEXT_MODEL,
+          geminiInputTokens,
+          geminiOutputTokens,
         );
         geminiCostVnd = Math.round(geminiCostUsd * 25400);
       } catch {
