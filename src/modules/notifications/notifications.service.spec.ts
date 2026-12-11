@@ -213,6 +213,23 @@ describe('NotificationsService', () => {
     });
   });
 
+  describe('subscribe', () => {
+    it('keeps the device that registered, also when the browser changes account', async () => {
+      prisma.pushSubscription.upsert.mockResolvedValue({ id: 1 });
+      await service.subscribe(
+        10,
+        {
+          endpoint: 'https://push.invalid/1',
+          keys: { p256dh: 'p', auth: 'a' },
+        },
+        'device-a',
+      );
+      const args = prisma.pushSubscription.upsert.mock.calls[0][0];
+      expect(args.create).toMatchObject({ userId: 10, deviceId: 'device-a' });
+      expect(args.update).toMatchObject({ userId: 10, deviceId: 'device-a' });
+    });
+  });
+
   describe('sendPushToUser (owner 2026-11-21)', () => {
     it('pushes only to an account that is not waiting for deletion', async () => {
       // The filter is in the query: an account waiting for deletion, or its

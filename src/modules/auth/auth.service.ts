@@ -41,6 +41,10 @@ import {
   PENDING_DELETION_CODE,
   cancelTokenKey,
 } from '../account/account-deletion.logic';
+import {
+  dropPushExceptDevice,
+  dropPushOfDevice,
+} from '../notifications/push-revoke';
 
 /** What the controller knows about the device signing in. */
 export type DeviceMeta = {
@@ -273,6 +277,7 @@ export class AuthService {
     await this.sessions.markPasswordChanged(userId);
     // Every device, and every access token it still holds.
     await this.sessions.revokeAll(userId);
+    await dropPushExceptDevice(this.prisma, userId);
     void this.noticePasswordChanged(updated?.email, 'all');
 
     return { message: 'Đặt lại mật khẩu thành công.' };
@@ -408,6 +413,7 @@ export class AuthService {
 
   async logout(userId: number, deviceId: string, accessToken: string) {
     await this.sessions.revoke(userId, deviceId);
+    await dropPushOfDevice(this.prisma, userId, deviceId);
     const tokenHash = crypto
       .createHash('sha256')
       .update(accessToken)
@@ -514,6 +520,7 @@ export class AuthService {
     await this.sessions.markPasswordChanged(userId);
     // Someone holding another session must not keep it (owner 2026-11-14).
     const signedOut = await this.sessions.revokeAll(userId, currentDeviceId);
+    await dropPushExceptDevice(this.prisma, userId, currentDeviceId);
     void this.noticePasswordChanged(
       user.email,
       currentDeviceId ? 'others' : 'all',
@@ -1005,12 +1012,13 @@ export class AuthService {
     const exists = await this.sessions.get(userId, deviceId);
     if (!exists) throw new BadRequestException('Không tìm thấy thiết bị này.');
     await this.sessions.revoke(userId, deviceId);
+    await dropPushOfDevice(this.prisma, userId, deviceId);
     return { revoked: true };
   }
 
   async revokeOtherSessions(userId: number, currentDeviceId: string) {
-    return {
-      revoked: await this.sessions.revokeAll(userId, currentDeviceId),
-    };
+    const revoked = await this.sessions.revokeAll(userId, currentDeviceId);
+    await dropPushExceptDevice(this.prisma, userId, currentDeviceId);
+    return { revoked };
   }
 }

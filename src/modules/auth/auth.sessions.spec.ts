@@ -273,6 +273,7 @@ describe('refresh tokens, cookies and revocation', () => {
         update: jest.fn(async () => user),
       },
       userConsent: { findMany: jest.fn(async () => []) },
+      pushSubscription: { deleteMany: jest.fn(async () => ({ count: 0 })) },
     };
     service = new AuthService(prisma, jwt, redis as any, {} as any);
     controller = new AuthController(service);
@@ -413,6 +414,62 @@ describe('refresh tokens, cookies and revocation', () => {
     expect(list[0].userAgent).toContain('Chrome');
     expect(await service.revokeOtherSessions(user.id, a.deviceId)).toEqual({
       revoked: 1,
+    });
+  });
+
+  describe('a signed-out device gets no more push (owner 2026-12-11)', () => {
+    const dropped = () =>
+      (service as any).prisma.pushSubscription.deleteMany.mock.calls.map(
+        (c: [{ where: unknown }]) => c[0].where,
+      );
+    const twoDevices = async () => {
+      await login();
+      await login();
+      const [a, b] = await service.sessions.list(user.id);
+      return [a.deviceId, b.deviceId];
+    };
+    const allBut = (deviceId: string) => ({
+      userId: user.id,
+      OR: [{ deviceId: null }, { deviceId: { not: deviceId } }],
+    });
+
+    it('logout drops the push of that device', async () => {
+      const [a] = await twoDevices();
+      await service.logout(user.id, a, 'access-token');
+      expect(dropped()).toEqual([{ userId: user.id, deviceId: a }]);
+    });
+
+    it('signing a device out from another one drops its push', async () => {
+      const [, b] = await twoDevices();
+      await service.revokeSession(user.id, b);
+      expect(dropped()).toEqual([{ userId: user.id, deviceId: b }]);
+    });
+
+    it('signing the other devices out keeps only this one', async () => {
+      const [a] = await twoDevices();
+      await service.revokeOtherSessions(user.id, a);
+      expect(dropped()).toEqual([allBut(a)]);
+    });
+
+    it('a password change keeps only the device that made it', async () => {
+      const [a] = await twoDevices();
+      await service.changePassword(
+        user.id,
+        'mot cum tu de nho',
+        'mot cum tu moi hon nua',
+        a,
+      );
+      expect(dropped()).toEqual([allBut(a)]);
+    });
+
+    it('a session that merely ran out keeps its push', async () => {
+      const { token } = await login(false);
+      jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 13 * 3600 * 1000);
+      await expect(
+        controller.refreshTokens(req(`bt_rt=${token}`), res() as any),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      jest.restoreAllMocks();
+      expect(dropped()).toEqual([]);
     });
   });
 

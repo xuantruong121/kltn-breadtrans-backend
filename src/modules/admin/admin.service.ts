@@ -20,6 +20,7 @@ import {
 import { InjectRedis } from '@nestjs-modules/ioredis';
 import Redis from 'ioredis';
 import { AuthSessionStore } from '../auth/session-store';
+import { dropPushExceptDevice } from '../notifications/push-revoke';
 import { R2Service, type StorageUsage } from '../upload/r2.service';
 import { R2CleanupService } from '../upload/r2-cleanup.service';
 import { AccountPurgeService } from '../account/account-purge.service';
@@ -712,6 +713,7 @@ export class AdminService {
         if (dto.password) await sessions.markPasswordChanged(userId);
         await sessions.revokeAll(userId);
       }
+      await dropPushExceptDevice(this.prisma, userId);
     }
 
     if (dto.fullName !== undefined || dto.phone !== undefined) {
