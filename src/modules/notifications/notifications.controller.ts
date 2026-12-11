@@ -49,7 +49,11 @@ export class NotificationsController {
   })
   async subscribe(@Req() req: any, @Body() dto: SubscribeDto) {
     const userId = req.user.id;
-    return await this.notificationsService.subscribe(userId, dto);
+    return await this.notificationsService.subscribe(
+      userId,
+      dto,
+      req.user.deviceId,
+    );
   }
 
   @Post('unsubscribe')

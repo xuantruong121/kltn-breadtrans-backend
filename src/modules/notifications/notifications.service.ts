@@ -41,7 +41,7 @@ export class NotificationsService implements OnModuleInit {
     }
   }
 
-  async subscribe(userId: number, dto: SubscribeDto) {
+  async subscribe(userId: number, dto: SubscribeDto, deviceId?: string) {
     try {
       const sub = await (this.prisma as any).pushSubscription.upsert({
         where: { endpoint: dto.endpoint },
@@ -50,6 +50,7 @@ export class NotificationsService implements OnModuleInit {
           p256dh: dto.keys.p256dh,
           auth: dto.keys.auth,
           userAgent: dto.userAgent || null,
+          deviceId: deviceId ?? null,
         },
         create: {
           userId,
@@ -57,6 +58,7 @@ export class NotificationsService implements OnModuleInit {
           p256dh: dto.keys.p256dh,
           auth: dto.keys.auth,
           userAgent: dto.userAgent || null,
+          deviceId: deviceId ?? null,
         },
       });
 

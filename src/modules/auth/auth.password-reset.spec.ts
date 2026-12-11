@@ -71,6 +71,7 @@ describe('AuthService password reset', () => {
         ),
         update: jest.fn(async () => user),
       },
+      pushSubscription: { deleteMany: jest.fn(async () => ({ count: 0 })) },
     };
     email = {
       sendPasswordResetEmail: jest.fn(async () => undefined),
@@ -104,6 +105,10 @@ describe('AuthService password reset', () => {
     expect(redis.store.has(`user:${user.id}:device:phone:logged_out_at`)).toBe(
       true,
     );
+    // And none of them gets another push (owner 2026-12-11).
+    expect(prisma.pushSubscription.deleteMany).toHaveBeenCalledWith({
+      where: { userId: user.id },
+    });
 
     await expect(service.resetPassword(token, 'Another-1!')).rejects.toThrow(
       'không hợp lệ',

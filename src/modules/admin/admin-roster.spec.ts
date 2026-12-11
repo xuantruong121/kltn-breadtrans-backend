@@ -21,6 +21,9 @@ describe('admin roster', () => {
         update: jest.fn().mockResolvedValue({}),
       },
       profile: { upsert: jest.fn().mockResolvedValue({}) },
+      pushSubscription: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
     };
     prisma.$transaction = jest.fn((cb: (tx: unknown) => unknown) => cb(prisma));
     return prisma;
@@ -63,6 +66,10 @@ describe('admin roster', () => {
       data: { role: Role.STUDENT },
     });
     expect(revoke).toHaveBeenCalledWith(5);
+    // A signed-out device gets no more push (owner 2026-12-11).
+    expect(prisma.pushSubscription.deleteMany).toHaveBeenCalledWith({
+      where: { userId: 5 },
+    });
   });
 
   it('a name or phone edit that resends the same role writes no role and ends no session', async () => {
@@ -78,6 +85,7 @@ describe('admin roster', () => {
 
     expect(prisma.user.update).not.toHaveBeenCalled();
     expect(revoke).not.toHaveBeenCalled();
+    expect(prisma.pushSubscription.deleteMany).not.toHaveBeenCalled();
     expect(prisma.profile.upsert).toHaveBeenCalled();
   });
 
