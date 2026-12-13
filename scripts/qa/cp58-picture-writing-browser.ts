@@ -12,7 +12,7 @@ import { harnessQuery } from './harness-db';
 const one = (sql: string) => harnessQuery(sql)[0]?.[0];
 const B1 = Number(
   one(
-    `select id from "Quiz" where title = 'Viết câu theo tranh: nơi làm việc (B1)'`,
+    `select id from "Quiz" where title = 'Viết câu theo tranh: nơi làm việc'`,
   ),
 );
 

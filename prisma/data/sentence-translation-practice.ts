@@ -7,8 +7,8 @@
  * numbers aside), word help and one grammar tip in Vietnamese. The accepted
  * answers never reach the learner before a check.
  *
- * The CEFR tag in each title decides access like every practice item: A1 is
- * "Mất gốc", A2 "Cơ bản", both free. Written to a database by
+ * `level` decides access like every practice item: Mất gốc and Cơ bản are both
+ * free. Written to a database by
  * scripts/sentence-translation-load.ts and by prisma/seed.ts.
  */
 import type { TranslationHint } from '../../src/modules/writing/sentence-translation.logic';
@@ -33,7 +33,7 @@ const h = (vi: string, en: string): TranslationHint => ({ vi, en });
 
 export const SENTENCE_TRANSLATION_EXERCISES: TranslationExerciseSeed[] = [
   {
-    title: 'Dịch câu: Gia đình (A1)',
+    title: 'Dịch câu: Gia đình',
     description:
       'Dịch sáu câu ngắn về gia đình sang tiếng Anh: động từ "be", "have" và tính từ sở hữu.',
     level: 'STARTER',
@@ -100,7 +100,7 @@ export const SENTENCE_TRANSLATION_EXERCISES: TranslationExerciseSeed[] = [
     ],
   },
   {
-    title: 'Dịch câu: Thói quen hằng ngày (A1)',
+    title: 'Dịch câu: Thói quen hằng ngày',
     description:
       'Dịch sáu câu về một ngày bình thường: thì hiện tại đơn, giờ giấc và trạng từ tần suất.',
     level: 'STARTER',
@@ -184,7 +184,7 @@ export const SENTENCE_TRANSLATION_EXERCISES: TranslationExerciseSeed[] = [
     ],
   },
   {
-    title: 'Dịch câu: Đồ ăn (A1)',
+    title: 'Dịch câu: Đồ ăn',
     description:
       'Dịch sáu câu về món ăn và bữa ăn: "there is/are", số nhiều và câu hỏi "Do you...?".',
     level: 'STARTER',
@@ -256,7 +256,7 @@ export const SENTENCE_TRANSLATION_EXERCISES: TranslationExerciseSeed[] = [
     ],
   },
   {
-    title: 'Dịch câu: Ở trường (A1)',
+    title: 'Dịch câu: Ở trường',
     description:
       'Dịch sáu câu về lớp học: "has/have", giới từ chỉ thời gian và vị trí, "đang" và "không được".',
     level: 'STARTER',
@@ -343,7 +343,7 @@ export const SENTENCE_TRANSLATION_EXERCISES: TranslationExerciseSeed[] = [
     ],
   },
   {
-    title: 'Dịch câu: Mua sắm (A2)',
+    title: 'Dịch câu: Mua sắm',
     description:
       'Dịch sáu câu khi đi mua sắm: quá khứ đơn, tương lai với "will", so sánh hơn và so sánh nhất.',
     level: 'BASIC',
@@ -436,7 +436,7 @@ export const SENTENCE_TRANSLATION_EXERCISES: TranslationExerciseSeed[] = [
     ],
   },
   {
-    title: 'Dịch câu: Du lịch (A2)',
+    title: 'Dịch câu: Du lịch',
     description:
       'Dịch sáu câu về chuyến đi: quá khứ đơn, "will", so sánh hơn, "should" và "may".',
     level: 'BASIC',
@@ -530,7 +530,7 @@ export const SENTENCE_TRANSLATION_EXERCISES: TranslationExerciseSeed[] = [
     ],
   },
   {
-    title: 'Dịch câu: Công việc (A2)',
+    title: 'Dịch câu: Công việc',
     description:
       'Dịch sáu câu ở nơi làm việc: hiện tại hoàn thành, "will", "have to", so sánh hơn và lời nhờ lịch sự.',
     level: 'BASIC',
@@ -619,7 +619,7 @@ export const SENTENCE_TRANSLATION_EXERCISES: TranslationExerciseSeed[] = [
     ],
   },
   {
-    title: 'Dịch câu: Sức khỏe (A2)',
+    title: 'Dịch câu: Sức khỏe',
     description:
       'Dịch sáu câu về sức khỏe: hiện tại hoàn thành với "since", "should", "tell sb to", V-ing làm chủ ngữ và câu "if".',
     level: 'BASIC',

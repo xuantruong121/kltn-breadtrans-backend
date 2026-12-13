@@ -9,7 +9,10 @@ import {
   TopicCategory,
 } from '@prisma/client';
 import { QuizContentAccessService } from '../quiz/quiz-content-access.service';
-import { legacyPracticeLevel } from '../subscription/practice-level';
+import {
+  PRACTICE_LEVELS,
+  practiceLevelRank,
+} from '../subscription/practice-level';
 import {
   resolveReadingCorrectOption,
   READING_MICRO_SKILLS,
@@ -192,12 +195,16 @@ export function isReadingSubmissionComplete(
 }
 
 /**
- * The practice level of a reading topic. Topics are still named by the old
- * bands ("Reading A1–A2", "Reading B1–B2", "Reading C1"); a name with no band
- * reads as Cơ bản.
+ * The practice level of a reading topic: the lowest of its lessons' levels
+ * ("Reading Basic" holds Mất gốc and Cơ bản); Cơ bản for an empty topic.
  */
-export function resolveReadingTopicLevel(name: string): PracticeLevel {
-  return legacyPracticeLevel(name) ?? 'BASIC';
+export function resolveReadingTopicLevel(
+  lessons: Array<{ practiceLevel?: PracticeLevel | null }>,
+): PracticeLevel {
+  const ranks = lessons.flatMap((lesson) =>
+    lesson.practiceLevel ? [practiceLevelRank(lesson.practiceLevel)] : [],
+  );
+  return ranks.length ? PRACTICE_LEVELS[Math.min(...ranks)] : 'BASIC';
 }
 
 function resolveReadingExerciseMicroSkills(
@@ -361,6 +368,7 @@ export class ReadingService {
             type: true,
             isPremiumContent: true,
             timeLimit: true,
+            practiceLevel: true,
             questions: { select: { id: true } },
             _count: { select: { questions: true } },
           },
@@ -429,7 +437,7 @@ export class ReadingService {
         name: topic.name,
         vietnameseName: topic.vietnameseName,
         iconUrl: topic.iconUrl,
-        level: resolveReadingTopicLevel(topic.name),
+        level: resolveReadingTopicLevel(topic.quizzes),
         totalQuestions,
         completedQuestions: completedCount,
         correctAnswers: correctCount,
