@@ -192,6 +192,21 @@ describe('getDashboardStats figures (owner 2026-11-26)', () => {
     });
   });
 
+  it('counts neither archived quizzes nor TOEIC writing tasks as practice content', async () => {
+    const db = prisma();
+    await build(db).getDashboardStats('6m');
+    const [listening, reading, writing] = db.quiz.count.mock.calls.map(
+      (call: any[]) => call[0].where,
+    );
+    const notArchived = { publicationStatus: { not: 'ARCHIVED' } };
+    expect(listening).toMatchObject(notArchived);
+    expect(reading).toMatchObject(notArchived);
+    expect(writing).toMatchObject({
+      ...notArchived,
+      toeicWritingSetItems: { none: {} },
+    });
+  });
+
   const userWheres = (db: ReturnType<typeof prisma>) =>
     db.user.count.mock.calls.map((call: any[]) => call[0]?.where);
 
