@@ -118,6 +118,21 @@ describe('ListeningAudioAuthoring primitives', () => {
     }
   });
 
+  it.each([
+    ['male-02', 'US', 'en-us-male-02', 'en-US-DavisNeural'],
+    ['male-03', 'US', 'en-us-male-03', 'en-US-TonyNeural'],
+    ['female-02', 'US', 'en-us-female-02', 'en-US-AriaNeural'],
+    ['female-03', 'US', 'en-us-female-03', 'en-US-MichelleNeural'],
+    ['male-02', 'UK', 'en-gb-male-02', 'en-GB-ThomasNeural'],
+    ['male-03', 'UK', 'en-gb-male-03', 'en-GB-OliverNeural'],
+    ['female-02', 'UK', 'en-gb-female-02', 'en-GB-LibbyNeural'],
+    ['female-03', 'UK', 'en-gb-female-03', 'en-GB-HollieNeural'],
+  ])('resolves %s (%s) to its own voice', (requested, accent, key, voice) => {
+    expect(
+      resolveListeningVoice('Alex', accent as 'US' | 'UK', requested),
+    ).toEqual({ voiceKey: key, providerVoice: voice });
+  });
+
   it('maps explicit participant roles to distinct provider voices', () => {
     expect(resolveListeningVoice('maya', 'US', 'female-01')).toEqual({
       voiceKey: 'en-us-female-01',
