@@ -111,7 +111,7 @@ void (async () => {
   await page.waitForTimeout(2000);
   const card = page
     .locator('a, article, div', {
-      hasText: 'Writing A2 — Messages & Simple Emails',
+      hasText: 'Messages & Simple Emails',
     })
     .last();
   const cardText = (await card.innerText().catch(() => '')).replace(

@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import { ensureCanonicalPlanCatalog } from '../src/modules/subscription/canonical-plan-catalog';
 import {
   legacyPracticeLevel,
+  withoutLevelTag,
   parseCefrRange,
   practiceLevelRank,
   requiredPracticePlan,
@@ -1206,7 +1207,8 @@ async function main() {
   });
   for (const row of fixedSpeakingIds) {
     const task = SPEAKING_PRACTICE_EXTRA.find((x) => x.id === row.id)!;
-    if (row.title !== task.title) {
+    // Titles are stored without their level tag (see the last step below).
+    if (withoutLevelTag(row.title) !== withoutLevelTag(task.title)) {
       throw new Error(
         `Speaking exercise ${row.id} is "${row.title}", expected "${task.title}"; nothing was seeded`,
       );
@@ -1358,12 +1360,12 @@ async function main() {
       'Bài kiểm tra ngữ pháp',
       'GRAMMAR_MOCK_TEST',
     ],
-    ['Reading A1–A2', 'Đọc hiểu A1–A2', 'BILINGUAL_LEVEL'],
-    ['Reading B1–B2', 'Đọc hiểu B1–B2', 'BILINGUAL_LEVEL'],
+    ['Reading Basic', 'Đọc hiểu cơ bản', 'BILINGUAL_LEVEL'],
+    ['Reading Intermediate', 'Đọc hiểu trung cấp', 'BILINGUAL_LEVEL'],
     ['Writing Sentence', 'Viết câu', 'WRITING_PART1'],
     ['Writing Email', 'Viết email', 'WRITING_PART2'],
     ['Writing Opinion', 'Viết đoạn/bài nêu quan điểm', 'WRITING_PART2'],
-    ['Reading C1', 'Đọc hiểu C1', 'BILINGUAL_LEVEL'],
+    ['Reading Advanced', 'Đọc hiểu nâng cao', 'BILINGUAL_LEVEL'],
   ];
   const practiceTopics = practiceTopicSeedRows.map(
     ([name, vietnameseName, category], index) => ({
@@ -1492,7 +1494,6 @@ async function main() {
     {
       2: {
         skill: 'READING',
-        levelRange: 'A2',
         passageTypes: [
           'notice',
           'message',
@@ -1504,31 +1505,26 @@ async function main() {
       },
       6: {
         skill: 'READING',
-        levelRange: 'B1',
         passageTypes: ['email', 'order correspondence'],
         durationMinutes: 20,
       },
       13: {
         skill: 'READING',
-        levelRange: 'A1–A2',
         passageTypes: ['notice', 'email'],
         durationMinutes: 20,
       },
       14: {
         skill: 'READING',
-        levelRange: 'B1',
         passageTypes: ['memo', 'article'],
         durationMinutes: 20,
       },
       15: {
         skill: 'READING',
-        levelRange: 'B2',
         passageTypes: ['email', 'report'],
         durationMinutes: 25,
       },
       16: {
         skill: 'READING',
-        levelRange: 'C1',
         passageTypes: ['article', 'memo'],
         durationMinutes: 25,
       },
@@ -5806,7 +5802,10 @@ async function main() {
         where: { id: task.id },
         select: { title: true },
       });
-      if (existing && existing.title !== task.title) {
+      if (
+        existing &&
+        withoutLevelTag(existing.title) !== withoutLevelTag(task.title)
+      ) {
         throw new Error(
           `Speaking exercise ${task.id} is "${existing.title}", expected "${task.title}"`,
         );
@@ -11595,6 +11594,26 @@ async function main() {
         data: { isPremiumContent: premium, practiceLevel },
       });
     }
+  }
+
+  // The level tags in the titles above are only for reading the levels; the
+  // stored title carries none (owner 2026-12-13).
+  for (const quiz of await prisma.quiz.findMany({
+    select: { id: true, title: true },
+  })) {
+    const title = withoutLevelTag(quiz.title);
+    if (title !== quiz.title)
+      await prisma.quiz.update({ where: { id: quiz.id }, data: { title } });
+  }
+  for (const exercise of await prisma.speakingExercise.findMany({
+    select: { id: true, title: true },
+  })) {
+    const title = withoutLevelTag(exercise.title);
+    if (title !== exercise.title)
+      await prisma.speakingExercise.update({
+        where: { id: exercise.id },
+        data: { title },
+      });
   }
 
   // Rows above are written with explicit ids, which never advance a serial

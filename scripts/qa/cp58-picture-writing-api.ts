@@ -20,8 +20,8 @@ type Learner = Awaited<ReturnType<typeof newStudent>>;
 
 const quizId = (title: string) =>
   Number(one(`select id from "Quiz" where title = '${title}'`));
-const A2 = quizId('Viết câu theo tranh: đời sống và dịch vụ (A2)');
-const B1 = quizId('Viết câu theo tranh: nơi làm việc (B1)');
+const A2 = quizId('Viết câu theo tranh: đời sống và dịch vụ');
+const B1 = quizId('Viết câu theo tranh: nơi làm việc');
 const tasksOf = (quiz: number) =>
   harnessQuery(
     `select id from "Question" where "quizId" = ${quiz} order by "order", id`,

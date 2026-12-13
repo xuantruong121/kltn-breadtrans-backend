@@ -2,10 +2,7 @@ import { historyEditProblem } from './edit-with-history';
 import { skillDeleteRefusal } from './skill-content-delete';
 import {
   isPracticeLevel,
-  keepTitleHead,
-  listeningTitleLabel,
   PRACTICE_LEVEL_LABEL,
-  relabelTitleHead,
 } from '../subscription/practice-level';
 import {
   mergeListeningContent,
@@ -170,19 +167,6 @@ export class SkillCmsService {
    * the admin picked in it (writingKind), next to what it already holds;
    * listening sends its own metadata object, reading its paragraphs.
    */
-  /** A Listening title's head names its form: Hội thoại, Nghe chép or Nghe hiểu (owner 2026-11-24). */
-  private headedTitle(
-    domain: Exclude<Domain, 'speaking'>,
-    title: string,
-    metadata: unknown,
-  ): string {
-    if (domain !== 'listening') return title;
-    return relabelTitleHead(
-      title,
-      listeningTitleLabel(asRecord(metadata).mode),
-    );
-  }
-
   private contentMetadata(
     domain: Exclude<Domain, 'speaking'>,
     dto: SkillContentDto,
@@ -246,10 +230,10 @@ export class SkillCmsService {
     ).filter((topic) => topic.name !== SENTENCE_TRANSLATION_TOPIC.name);
     if (!topics.length) return undefined;
     if (domain !== 'reading') return topics[0].id;
-    // The reading topics are named by the old bands ("… A1 …", "… B1 …",
-    // "… C1 …"): Mất gốc and Cơ bản go to the first, Trung cấp to the second.
+    // "Reading Basic / Intermediate / Advanced": Mất gốc and Cơ bản share the
+    // first.
     const marker =
-      level === 'ADVANCED' ? 'C1' : level === 'INTERMEDIATE' ? 'B1' : 'A1';
+      level === 'ADVANCED' || level === 'INTERMEDIATE' ? level : 'BASIC';
     return (
       topics.find((topic) => topic.name.toUpperCase().includes(marker))?.id ??
       topics[0].id
@@ -678,9 +662,9 @@ export class SkillCmsService {
     );
     return this.prisma.quiz.create({
       data: {
-        // The level is its own column (owner 2026-11-27): a new title carries
-        // no level tag.
-        title: this.headedTitle(domain, dto.title.trim(), dto.bilingualContent),
+        // The level is its own column (owner 2026-11-27): a title carries no
+        // level tag.
+        title: dto.title.trim(),
         practiceLevel: dto.level ?? 'BASIC',
         description: dto.description?.trim(),
         theoryContent: dto.passage,
@@ -738,21 +722,10 @@ export class SkillCmsService {
     // An exam task carries no level: the exam sets who can open it.
     const metadata = this.contentMetadata(domain, dto, quiz.bilingualContent);
     const examTask = await this.isExamTask(id);
-    // A published title keeps its old level head ("Listening B1 — …"):
-    // learner titles and the starter roadmap look titles up by their text.
-    const base =
-      dto.title !== undefined
-        ? keepTitleHead(quiz.title, dto.title.trim())
-        : domain === 'listening' && metadata
-          ? quiz.title
-          : undefined;
-    const title = base
-      ? this.headedTitle(domain, base, metadata ?? quiz.bilingualContent)
-      : undefined;
     return this.prisma.quiz.update({
       where: { id },
       data: {
-        title,
+        title: dto.title?.trim(),
         description: dto.description?.trim(),
         theoryContent: dto.passage,
         // Learners read a published quiz's metadata: no draft conversation.

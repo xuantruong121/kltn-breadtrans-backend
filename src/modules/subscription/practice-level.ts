@@ -12,9 +12,9 @@
  * They are BreadTrans practice levels, not CEFR levels. A practice with no
  * level is "unknown", which callers must never treat as free.
  *
- * The CEFR tags that titles still carry ("Listening B1 — …") are no longer
- * read at run time; `legacyPracticeLevel` converts them for seed data and
- * scripts, with the same table as the migration.
+ * Stored titles carry no level tag since 2026-12-13. Seed data is still
+ * written with one ("Listening B1 — …"): `legacyPracticeLevel` reads the level
+ * from it, with the same table as the migration, and the seed then drops it.
  */
 import type { PracticeLevel } from '@prisma/client';
 
@@ -103,45 +103,15 @@ export function legacyPracticeLevel(
 // ---------------------------------------------------------------------------
 
 /**
- * The head word of a Listening lesson's stored title, by its form (owner
- * 2026-11-24: "lưu theo dạng đã chọn"), as the published dialogues already
- * read ("Hội thoại A2 — …"). Learners never see the head (withoutLevelTag).
+ * "Writing A2 — Helping a customer" → "Helping a customer", "… (A1)" → "…".
+ * Stored titles carry no level (owner 2026-12-13): the level is its own
+ * column. Seed data keeps the tag, which its level is read from, and drops it
+ * with this. Same rule as the frontend's withoutLevelTag.
  */
-export function listeningTitleLabel(mode: unknown): string {
-  if (mode === 'DIALOGUE') return 'Hội thoại';
-  if (mode === 'DICTATION') return 'Nghe chép';
-  if (mode === 'COMPREHENSION') return 'Nghe hiểu';
-  return 'Listening';
-}
-
-/**
- * "Listening A2 — Work" with label "Nghe hiểu" → "Nghe hiểu A2 — Work". The
- * old level head of a published title is kept as written (titles are looked
- * up by their text); a title with no level head is left alone.
- */
-export function relabelTitleHead(title: string, label: string): string {
-  const at = title.indexOf(' — ');
-  if (at < 0) return title;
-  const level = title
-    .slice(0, at)
-    .match(/\b[ABC][12](?:\s*[–-]\s*[ABC][12])?\b/i)?.[0];
-  if (!level) return title;
-  return `${label} ${level.toUpperCase()} — ${title.slice(at + 3)}`;
-}
-
-/**
- * The title an edit saves. An old published title keeps its level head
- * ("Listening B1 — Work" edited to "Work Day" stays "Listening B1 — Work
- * Day"): learner titles and the starter roadmap look titles up by their text.
- * A title the admin wrote with its own head is saved as written.
- */
-export function keepTitleHead(previous: string, next: string): string {
-  if (next.includes(' — ')) return next;
-  const at = previous.indexOf(' — ');
-  if (at < 0) return next;
-  const head = previous.slice(0, at);
-  if (!/\b[ABC][12]\b/i.test(head)) return next;
-  return `${head} — ${next}`;
+export function withoutLevelTag(title: string): string {
+  const [head, ...rest] = title.split(' — ');
+  const body = rest.length && TAG.test(head) ? rest.join(' — ') : title;
+  return body.replace(/\s*\([ABC][12](?:\s*[–-]\s*[ABC][12])?\)\s*$/, '');
 }
 
 // ---------------------------------------------------------------------------

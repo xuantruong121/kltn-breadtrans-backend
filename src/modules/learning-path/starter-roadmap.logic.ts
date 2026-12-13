@@ -38,14 +38,14 @@ export const STARTER_ROADMAP: RoadmapStep[] = [
     title: 'Nghe câu ngắn',
     why: 'Làm quen với giờ giấc, địa điểm và việc thường ngày.',
     minutes: 10,
-    ref: { kind: 'QUIZ', title: 'Listening A1 — Essential Everyday English' },
+    ref: { kind: 'QUIZ', title: 'Essential Everyday English' },
   },
   {
     key: 'dictation-a1',
     title: 'Nghe và chép lại',
     why: 'Tập nghe rõ từng từ trong câu.',
     minutes: 15,
-    ref: { kind: 'QUIZ', title: 'Nghe chép A1 — Tin nhắn hằng ngày' },
+    ref: { kind: 'QUIZ', title: 'Tin nhắn hằng ngày' },
   },
   {
     key: 'grammar-past',
@@ -66,7 +66,7 @@ export const STARTER_ROADMAP: RoadmapStep[] = [
     title: 'Đọc văn bản ngắn',
     why: 'Tìm thông tin trong thông báo và tin nhắn.',
     minutes: 10,
-    ref: { kind: 'QUIZ', title: 'Reading A1–A2 — Everyday Texts' },
+    ref: { kind: 'QUIZ', title: 'Everyday Texts' },
   },
   {
     key: 'picture-sentences',
@@ -75,7 +75,7 @@ export const STARTER_ROADMAP: RoadmapStep[] = [
     minutes: 15,
     ref: {
       kind: 'QUIZ',
-      title: 'Viết câu theo tranh: đời sống và dịch vụ (A2)',
+      title: 'Viết câu theo tranh: đời sống và dịch vụ',
     },
   },
 ];

@@ -2,17 +2,15 @@ import {
   CEFR_LEVELS,
   isDictationContent,
   isPracticeLevel,
-  keepTitleHead,
   legacyPracticeLevel,
-  listeningTitleLabel,
   parseCefrRange,
   practiceLevelLabel,
   practiceLevelRank,
   PRACTICE_LEVELS,
-  relabelTitleHead,
   requiredPracticePlan,
   type PracticePlan,
   type PracticeSkill,
+  withoutLevelTag,
 } from './practice-level';
 
 /**
@@ -156,31 +154,22 @@ describe('practice level helpers', () => {
 });
 
 describe('titles', () => {
-  it('names a listening lesson by its form', () => {
-    expect(listeningTitleLabel('DIALOGUE')).toBe('Hội thoại');
-    expect(listeningTitleLabel('DICTATION')).toBe('Nghe chép');
-    expect(listeningTitleLabel('COMPREHENSION')).toBe('Nghe hiểu');
-    expect(listeningTitleLabel(undefined)).toBe('Listening');
-  });
-
-  it('swaps the head word and keeps the old level head', () => {
-    expect(relabelTitleHead('Listening A2 — Work', 'Nghe hiểu')).toBe(
-      'Nghe hiểu A2 — Work',
-    );
-    expect(relabelTitleHead('Work day', 'Nghe hiểu')).toBe('Work day');
-  });
-
-  it('keeps an old title head on edit, which titles are looked up by', () => {
-    expect(keepTitleHead('Listening B1 — Workplace', 'Workplace calls')).toBe(
-      'Listening B1 — Workplace calls',
-    );
-    expect(
-      keepTitleHead('Listening B1 — Workplace', 'Nghe chép B1 — Calls'),
-    ).toBe('Nghe chép B1 — Calls');
-    expect(keepTitleHead('Thư phản hồi — Dời lịch họp', 'Dời lịch')).toBe(
-      'Dời lịch',
-    );
-    expect(keepTitleHead('Work day', 'Work days')).toBe('Work days');
+  // The same answers as the frontend's withoutLevelTag (lib/catalog/displayTitles.ts).
+  it.each([
+    ['Listening B1 — Workplace Conversations', 'Workplace Conversations'],
+    [
+      'Writing B2–C1 — Argument & Problem Solving',
+      'Argument & Problem Solving',
+    ],
+    ['Writing A2 — Dịch câu: Du lịch (A2)', 'Dịch câu: Du lịch'],
+    [
+      'Viết câu theo tranh: nơi làm việc (B1)',
+      'Viết câu theo tranh: nơi làm việc',
+    ],
+    ['Thư phản hồi — Dời lịch họp', 'Thư phản hồi — Dời lịch họp'],
+    ['Room A1 booking', 'Room A1 booking'],
+  ])('stores "%s" without its level tag', (title, expected) => {
+    expect(withoutLevelTag(title)).toBe(expected);
   });
 });
 

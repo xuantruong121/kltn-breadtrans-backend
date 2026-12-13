@@ -1,3 +1,4 @@
+import type { PracticeLevel } from '@prisma/client';
 import { ForbiddenException } from '@nestjs/common';
 import { QuizPublicationStatus, Role, QuizType } from '@prisma/client';
 import { validate } from 'class-validator';
@@ -39,18 +40,13 @@ describe('SkillCmsService', () => {
     );
   });
 
-  it.each([
-    ['COMPREHENSION', 'Nghe hiểu A2 — Giao tiếp hằng ngày'],
-    ['DICTATION', 'Nghe chép A2 — Giao tiếp hằng ngày'],
-    ['DIALOGUE', 'Hội thoại A2 — Giao tiếp hằng ngày'],
-  ])(
-    'keeps an untagged %s Listening title untagged on create and relabels a legacy-headed one',
-    async (mode, stored) => {
+  it.each(['COMPREHENSION', 'DICTATION', 'DIALOGUE'])(
+    'stores a new %s Listening title as the admin typed it',
+    async (mode) => {
       const prisma = {
         quiz: { create: jest.fn().mockResolvedValue({ id: 12 }) },
       };
-      const service = new SkillCmsService(prisma as any);
-      await service.create(
+      await new SkillCmsService(prisma as any).create(
         'listening',
         {
           title: 'Giao tiếp hằng ngày',
@@ -63,16 +59,6 @@ describe('SkillCmsService', () => {
         title: 'Giao tiếp hằng ngày',
         practiceLevel: 'BASIC',
       });
-      await service.create(
-        'listening',
-        {
-          title: 'Listening A2 — Giao tiếp hằng ngày',
-          level: 'BASIC',
-          bilingualContent: { mode },
-        },
-        admin,
-      );
-      expect(prisma.quiz.create.mock.calls[1][0].data.title).toBe(stored);
     },
   );
 
@@ -411,6 +397,58 @@ describe('SkillCmsService', () => {
           levels: ['B1'],
         });
       });
+    });
+
+    it('saves a listening title as the admin typed it, with no level head', async () => {
+      const prisma = {
+        quiz: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 58,
+            title: 'Hội thoại B1 — A visit',
+            type: QuizType.LISTENING_PRACTICE,
+            publicationStatus: QuizPublicationStatus.DRAFT,
+            bilingualContent: { mode: 'DIALOGUE' },
+          }),
+          update: jest.fn().mockResolvedValue({ id: 58 }),
+        },
+        submission: { count: jest.fn().mockResolvedValue(0) },
+        toeicWritingSetItem: { count: jest.fn().mockResolvedValue(0) },
+      };
+      await new SkillCmsService(prisma as any).update(
+        'listening',
+        '58',
+        { title: ' A long visit ' },
+        admin,
+      );
+      expect(prisma.quiz.update.mock.calls[0][0].data.title).toBe(
+        'A long visit',
+      );
+    });
+
+    it.each([
+      ['STARTER', 4],
+      ['BASIC', 4],
+      ['INTERMEDIATE', 5],
+      ['ADVANCED', 9],
+    ])('puts a new %s reading lesson in topic %i', async (level, topicId) => {
+      const prisma = {
+        quiz: { create: jest.fn().mockResolvedValue({ id: 1 }) },
+        practiceTopic: {
+          findMany: jest.fn().mockResolvedValue([
+            { id: 9, name: 'Reading Advanced' },
+            { id: 4, name: 'Reading Basic' },
+            { id: 5, name: 'Reading Intermediate' },
+          ]),
+        },
+      };
+      await new SkillCmsService(prisma as any).create(
+        'reading',
+        { title: 'Notice', level: level as PracticeLevel },
+        admin,
+      );
+      expect(prisma.quiz.create.mock.calls[0][0].data.practiceTopicId).toBe(
+        topicId,
+      );
     });
 
     it('lists a hand-made dialogue with its answered questions only', async () => {

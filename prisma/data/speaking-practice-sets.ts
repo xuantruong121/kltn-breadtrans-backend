@@ -127,7 +127,10 @@ export const RETITLE: Record<number, [string, string]> = {
     'TOEIC Speaking — Information Response',
     'Information Response B2 — Seminar Schedule',
   ],
-  30: ['TOEIC Speaking — Express Opinion', 'Opinion B2 — Free Staff Lunches'],
+  30: [
+    'TOEIC Speaking — Express Opinion',
+    'Opinion B2 — Free Language Training',
+  ],
 };
 
 /**

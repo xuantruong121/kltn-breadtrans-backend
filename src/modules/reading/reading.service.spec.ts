@@ -1,3 +1,4 @@
+import type { PracticeLevel } from '@prisma/client';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   countReadingSentenceUnits,
@@ -255,14 +256,17 @@ describe('ReadingService', () => {
     expect(result[0]).not.toHaveProperty('explanation');
   });
 
-  it('resolves authoritative practice levels for reading topics', () => {
-    expect(resolveReadingTopicLevel('Reading A1–A2')).toBe('STARTER');
-    expect(resolveReadingTopicLevel('Reading A1-A2')).toBe('STARTER');
-    expect(resolveReadingTopicLevel('Reading B1–B2')).toBe('INTERMEDIATE');
-    expect(resolveReadingTopicLevel('Reading B1-B2')).toBe('INTERMEDIATE');
-    expect(resolveReadingTopicLevel('Reading C1')).toBe('ADVANCED');
-    expect(resolveReadingTopicLevel('Reading C2')).toBe('ADVANCED');
-    expect(resolveReadingTopicLevel('General Reading')).toBe('BASIC');
+  it('reads a reading topic level from its lessons, not from its name', () => {
+    const at = (...levels: Array<PracticeLevel | null>) =>
+      levels.map((practiceLevel) => ({ practiceLevel }));
+    expect(resolveReadingTopicLevel(at('BASIC', 'STARTER'))).toBe('STARTER');
+    expect(resolveReadingTopicLevel(at('INTERMEDIATE', null))).toBe(
+      'INTERMEDIATE',
+    );
+    expect(resolveReadingTopicLevel(at('ADVANCED', 'ADVANCED'))).toBe(
+      'ADVANCED',
+    );
+    expect(resolveReadingTopicLevel([])).toBe('BASIC');
   });
 
   it('derives Reading subskills, mistakes, trend and a deterministic recommendation from completed submissions', async () => {

@@ -3,7 +3,7 @@ import {
   normalizeEnglishSentence,
   translationTaskIssues,
 } from '../../src/modules/writing/sentence-translation.logic';
-import { legacyPracticeLevel } from '../../src/modules/subscription/practice-level';
+import { withoutLevelTag } from '../../src/modules/subscription/practice-level';
 import {
   SENTENCE_TRANSLATION_EXERCISES,
   translationTaskContent,
@@ -14,7 +14,7 @@ const all = SENTENCE_TRANSLATION_EXERCISES.flatMap((exercise) =>
 );
 
 describe('sentence translation content', () => {
-  it('has 4 STARTER and 4 BASIC exercises of 6 sentences each, tagged in the title', () => {
+  it('has 4 STARTER and 4 BASIC exercises of 6 sentences each, with no level in the title', () => {
     expect(SENTENCE_TRANSLATION_EXERCISES).toHaveLength(8);
     for (const level of ['STARTER', 'BASIC'] as const)
       expect(
@@ -22,7 +22,7 @@ describe('sentence translation content', () => {
       ).toHaveLength(4);
     for (const e of SENTENCE_TRANSLATION_EXERCISES) {
       expect(e.sentences).toHaveLength(6);
-      expect(legacyPracticeLevel(e.title)).toBe(e.level);
+      expect(e.title).toBe(withoutLevelTag(e.title));
     }
     expect(
       new Set(SENTENCE_TRANSLATION_EXERCISES.map((e) => e.title)).size,

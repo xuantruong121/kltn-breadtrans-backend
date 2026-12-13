@@ -21,8 +21,8 @@ const quizId = (title: string) =>
       `select id from "Quiz" where title = '${title}' and "publicationStatus" = 'PUBLISHED'`,
     )[0]?.[0],
   );
-const A2 = quizId('Viết câu theo tranh: đời sống và dịch vụ (A2)');
-const B1 = quizId('Viết câu theo tranh: nơi làm việc (B1)');
+const A2 = quizId('Viết câu theo tranh: đời sống và dịch vụ');
+const B1 = quizId('Viết câu theo tranh: nơi làm việc');
 const tasks = (quiz: number) =>
   harnessQuery(
     `select id, content->>'requiredKeywords' from "Question" where "quizId" = ${quiz} order by "order", id`,

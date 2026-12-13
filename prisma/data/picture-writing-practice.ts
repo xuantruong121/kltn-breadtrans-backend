@@ -34,6 +34,7 @@ export type PictureTaskSeed = {
 
 export type PictureExerciseSeed = {
   title: string;
+  level: 'BASIC' | 'INTERMEDIATE';
   description: string;
   isPremiumContent: boolean;
   prompt: string;
@@ -46,7 +47,8 @@ export type PictureExerciseSeed = {
 
 export const PICTURE_WRITING_EXERCISES: PictureExerciseSeed[] = [
   {
-    title: 'Viết câu theo tranh: đời sống và dịch vụ (A2)',
+    title: 'Viết câu theo tranh: đời sống và dịch vụ',
+    level: 'BASIC',
     description:
       'Nhìn tranh và viết một hoặc hai câu đơn giản về người, hành động và đồ vật, dùng hai từ gợi ý.',
     isPremiumContent: false,
@@ -102,7 +104,8 @@ export const PICTURE_WRITING_EXERCISES: PictureExerciseSeed[] = [
     ],
   },
   {
-    title: 'Viết câu theo tranh: nơi làm việc (B1)',
+    title: 'Viết câu theo tranh: nơi làm việc',
+    level: 'INTERMEDIATE',
     description:
       'Nhìn tranh về công việc và viết một câu nối hai ý (hai hành động, hành động và bối cảnh, hoặc mục đích) bằng từ nối, dùng hai từ gợi ý.',
     isPremiumContent: true,
@@ -182,7 +185,8 @@ const moreImage = (name: string, sha12: string) =>
 
 export const PICTURE_WRITING_MORE_EXERCISES: PictureExerciseSeed[] = [
   {
-    title: 'Viết câu theo tranh: gia đình và thời gian rảnh (A2)',
+    title: 'Viết câu theo tranh: gia đình và thời gian rảnh',
+    level: 'BASIC',
     description:
       'Nhìn tranh về gia đình, bạn bè và giờ rảnh, viết một hoặc hai câu đơn giản về người và hành động, dùng hai từ gợi ý.',
     ...sameRules(A2_BASE),
@@ -230,7 +234,8 @@ export const PICTURE_WRITING_MORE_EXERCISES: PictureExerciseSeed[] = [
     ],
   },
   {
-    title: 'Viết câu theo tranh: mua sắm và đi lại (A2)',
+    title: 'Viết câu theo tranh: mua sắm và đi lại',
+    level: 'BASIC',
     description:
       'Nhìn tranh về chợ, cửa hàng, nhà ga và đường phố, viết một hoặc hai câu đơn giản, dùng hai từ gợi ý.',
     ...sameRules(A2_BASE),
@@ -278,7 +283,8 @@ export const PICTURE_WRITING_MORE_EXERCISES: PictureExerciseSeed[] = [
     ],
   },
   {
-    title: 'Viết câu theo tranh: con người quanh ta (A2)',
+    title: 'Viết câu theo tranh: con người quanh ta',
+    level: 'BASIC',
     description:
       'Nhìn tranh về những người làm việc và thư giãn quanh ta, viết một hoặc hai câu đơn giản, dùng hai từ gợi ý.',
     ...sameRules(A2_BASE),
@@ -325,7 +331,8 @@ export const PICTURE_WRITING_MORE_EXERCISES: PictureExerciseSeed[] = [
     ],
   },
   {
-    title: 'Viết câu theo tranh: sức khỏe và dịch vụ (B1)',
+    title: 'Viết câu theo tranh: sức khỏe và dịch vụ',
+    level: 'INTERMEDIATE',
     description:
       'Nhìn tranh về bệnh viện, phòng thí nghiệm, nhà kho và tiệm cắt tóc, viết một câu nối hai ý bằng từ nối, dùng hai từ gợi ý.',
     ...sameRules(B1_BASE),
