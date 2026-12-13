@@ -195,8 +195,8 @@ export function isReadingSubmissionComplete(
 }
 
 /**
- * The practice level of a reading topic: the lowest of its lessons' levels
- * ("Reading Basic" holds Mất gốc and Cơ bản); Cơ bản for an empty topic.
+ * The practice level of a reading topic: the lowest of its lessons' levels;
+ * Cơ bản for an empty topic.
  */
 export function resolveReadingTopicLevel(
   lessons: Array<{ practiceLevel?: PracticeLevel | null }>,

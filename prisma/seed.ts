@@ -1350,26 +1350,27 @@ async function main() {
     },
   });
 
+  // Ids are fixed: quizzes below name them. One reading topic only (owner
+  // 2026-12-13): a lesson's level is its own column.
   const practiceTopicSeedRows: Array<
-    [string, string, keyof typeof TopicCategory]
+    [number, string, string, keyof typeof TopicCategory]
   > = [
-    ['Grammar Foundation', 'Ngữ pháp nền tảng', 'GRAMMAR_TOPIC'],
-    ['Grammar Intermediate', 'Ngữ pháp trung cấp', 'GRAMMAR_LEVEL'],
+    [1, 'Grammar Foundation', 'Ngữ pháp nền tảng', 'GRAMMAR_TOPIC'],
+    [2, 'Grammar Intermediate', 'Ngữ pháp trung cấp', 'GRAMMAR_LEVEL'],
     [
+      3,
       'Bài kiểm tra ngữ pháp tổng hợp',
       'Bài kiểm tra ngữ pháp',
       'GRAMMAR_MOCK_TEST',
     ],
-    ['Reading Basic', 'Đọc hiểu cơ bản', 'BILINGUAL_LEVEL'],
-    ['Reading Intermediate', 'Đọc hiểu trung cấp', 'BILINGUAL_LEVEL'],
-    ['Writing Sentence', 'Viết câu', 'WRITING_PART1'],
-    ['Writing Email', 'Viết email', 'WRITING_PART2'],
-    ['Writing Opinion', 'Viết đoạn/bài nêu quan điểm', 'WRITING_PART2'],
-    ['Reading Advanced', 'Đọc hiểu nâng cao', 'BILINGUAL_LEVEL'],
+    [4, 'Reading', 'Đọc hiểu', 'BILINGUAL_LEVEL'],
+    [6, 'Writing Sentence', 'Viết câu', 'WRITING_PART1'],
+    [7, 'Writing Email', 'Viết email', 'WRITING_PART2'],
+    [8, 'Writing Opinion', 'Viết đoạn/bài nêu quan điểm', 'WRITING_PART2'],
   ];
   const practiceTopics = practiceTopicSeedRows.map(
-    ([name, vietnameseName, category], index) => ({
-      id: index + 1,
+    ([id, name, vietnameseName, category]) => ({
+      id,
       name,
       vietnameseName,
       category: TopicCategory[category],
@@ -2118,7 +2119,7 @@ async function main() {
       description:
         'Đọc email, thông báo và thư trao đổi công việc để xác định mục đích và thông tin chi tiết.',
       timeLimit: 20,
-      practiceTopicId: 5,
+      practiceTopicId: 4,
       questions: [
         {
           type: 'MULTIPLE_CHOICE',
@@ -3901,7 +3902,7 @@ async function main() {
       description:
         'Đọc thông báo nội bộ về việc đăng ký xe đạp công ty và bài viết về một tiệm bánh nhận đặt hàng trực tuyến.',
       timeLimit: 20,
-      practiceTopicId: 5,
+      practiceTopicId: 4,
       questions: [
         {
           type: 'MULTIPLE_CHOICE',
@@ -4016,7 +4017,7 @@ async function main() {
       description:
         'Đọc email về chương trình cố vấn thử nghiệm và trích đoạn báo cáo doanh số theo quý.',
       timeLimit: 25,
-      practiceTopicId: 5,
+      practiceTopicId: 4,
       questions: [
         {
           type: 'MULTIPLE_CHOICE',
@@ -4146,7 +4147,7 @@ async function main() {
       description:
         'Đọc bài viết về công cụ liên lạc trong nhóm và bản đánh giá đợt thử nghiệm tuần làm bốn ngày.',
       timeLimit: 25,
-      practiceTopicId: 9,
+      practiceTopicId: 4,
       questions: [
         {
           type: 'MULTIPLE_CHOICE',

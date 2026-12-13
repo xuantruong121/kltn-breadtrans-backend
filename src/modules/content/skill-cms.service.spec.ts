@@ -425,31 +425,43 @@ describe('SkillCmsService', () => {
       );
     });
 
-    it.each([
-      ['STARTER', 4],
-      ['BASIC', 4],
-      ['INTERMEDIATE', 5],
-      ['ADVANCED', 9],
-    ])('puts a new %s reading lesson in topic %i', async (level, topicId) => {
-      const prisma = {
-        quiz: { create: jest.fn().mockResolvedValue({ id: 1 }) },
-        practiceTopic: {
-          findMany: jest.fn().mockResolvedValue([
-            { id: 9, name: 'Reading Advanced' },
-            { id: 4, name: 'Reading Basic' },
-            { id: 5, name: 'Reading Intermediate' },
-          ]),
-        },
-      };
-      await new SkillCmsService(prisma as any).create(
-        'reading',
-        { title: 'Notice', level: level as PracticeLevel },
-        admin,
-      );
-      expect(prisma.quiz.create.mock.calls[0][0].data.practiceTopicId).toBe(
-        topicId,
-      );
-    });
+    it.each(['STARTER', 'BASIC', 'INTERMEDIATE', 'ADVANCED'])(
+      'puts a new %s reading lesson in the reading topic',
+      async (level) => {
+        const prisma = {
+          quiz: { create: jest.fn().mockResolvedValue({ id: 1 }) },
+          practiceTopic: {
+            findMany: jest.fn().mockResolvedValue([{ id: 4, name: 'Reading' }]),
+          },
+        };
+        await new SkillCmsService(prisma as any).create(
+          'reading',
+          { title: 'Notice', level: level as PracticeLevel },
+          admin,
+        );
+        expect(prisma.quiz.create.mock.calls[0][0].data.practiceTopicId).toBe(
+          4,
+        );
+      },
+    );
+
+    it.each(['listening', 'reading', 'writing'])(
+      'leaves archived quizzes out of the %s list',
+      async (domain) => {
+        const findMany = jest.fn().mockResolvedValue([]);
+        const prisma = {
+          quiz: { findMany },
+          contentTrackTag: { findMany: jest.fn().mockResolvedValue([]) },
+          practiceTopic: { findFirst: jest.fn().mockResolvedValue(null) },
+        };
+        await new SkillCmsService(prisma as any).list(domain, admin, {
+          page: '1',
+        });
+        expect(findMany.mock.calls[0][0].where.publicationStatus).toEqual({
+          not: 'ARCHIVED',
+        });
+      },
+    );
 
     it('lists a hand-made dialogue with its answered questions only', async () => {
       const prisma = {

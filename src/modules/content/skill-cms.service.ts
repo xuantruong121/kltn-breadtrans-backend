@@ -191,7 +191,6 @@ export class SkillCmsService {
   private async practiceTopicId(
     domain: Exclude<Domain, 'speaking'>,
     type: QuizType,
-    level?: PracticeLevel,
     writingKind?: 'TRANSLATION',
   ) {
     const category =
@@ -228,16 +227,7 @@ export class SkillCmsService {
         orderBy: { order: 'asc' },
       })
     ).filter((topic) => topic.name !== SENTENCE_TRANSLATION_TOPIC.name);
-    if (!topics.length) return undefined;
-    if (domain !== 'reading') return topics[0].id;
-    // "Reading Basic / Intermediate / Advanced": Mất gốc and Cơ bản share the
-    // first.
-    const marker =
-      level === 'ADVANCED' || level === 'INTERMEDIATE' ? level : 'BASIC';
-    return (
-      topics.find((topic) => topic.name.toUpperCase().includes(marker))?.id ??
-      topics[0].id
-    );
+    return topics[0]?.id;
   }
 
   /**
@@ -304,8 +294,11 @@ export class SkillCmsService {
     }
     const quizzes = await this.prisma.quiz.findMany({
       // Writing tasks of a TOEIC exam are edited in the exam, not listed here.
+      // Archived quizzes are retired: the list has no state for them, and they
+      // would read as drafts.
       where: {
         ...this.contentTypeWhere(domain),
+        publicationStatus: { not: QuizPublicationStatus.ARCHIVED },
         ...(domain === 'writing' ? { toeicWritingSetItems: { none: {} } } : {}),
       },
       orderBy: { id: 'desc' },
@@ -657,7 +650,6 @@ export class SkillCmsService {
     const practiceTopicId = await this.practiceTopicId(
       domain,
       writingType,
-      dto.level,
       translation ? 'TRANSLATION' : undefined,
     );
     return this.prisma.quiz.create({

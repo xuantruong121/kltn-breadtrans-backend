@@ -172,10 +172,24 @@ export class AdminService {
         where: { categoryName: { not: 'SYSTEM_DICTIONARY' } },
       }),
       this.prisma.grammarTopic.count(),
-      this.prisma.quiz.count({ where: { type: 'LISTENING_PRACTICE' } }),
-      this.prisma.quiz.count({ where: { type: 'BILINGUAL_READING' } }),
       this.prisma.quiz.count({
-        where: { type: { in: ['WRITING_EMAIL', 'WRITING_PICTURE'] } },
+        where: {
+          type: 'LISTENING_PRACTICE',
+          publicationStatus: { not: 'ARCHIVED' },
+        },
+      }),
+      this.prisma.quiz.count({
+        where: {
+          type: 'BILINGUAL_READING',
+          publicationStatus: { not: 'ARCHIVED' },
+        },
+      }),
+      this.prisma.quiz.count({
+        where: {
+          type: { in: ['WRITING_EMAIL', 'WRITING_PICTURE'] },
+          publicationStatus: { not: 'ARCHIVED' },
+          toeicWritingSetItems: { none: {} },
+        },
       }),
       this.prisma.speakingPracticeSet.count({
         where: { scope: 'SKILL_PRACTICE' },
