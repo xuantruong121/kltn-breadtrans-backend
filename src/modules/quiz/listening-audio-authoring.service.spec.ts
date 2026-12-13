@@ -507,3 +507,83 @@ describe('ListeningAudioAuthoringService.generatePreview', () => {
     });
   });
 });
+
+// Regression (quizzes 47 and 53, 2026-12-13): a change to the default voice
+// rule made approved recordings "stale" for learners, although not one word of
+// the script had changed. Learners keep the approved recording while the script
+// matches; the admin still sees it as outdated and may record it again.
+describe('published listening audio after a voice rule change', () => {
+  const line = (speaker: string, text: string) => ({ speaker, text });
+  const quiz = (text: string) => ({
+    id: 47,
+    type: 'LISTENING_PRACTICE',
+    isPremiumContent: false,
+    bilingualContent: { mode: 'DIALOGUE' },
+    questions: [
+      {
+        id: 1,
+        order: 0,
+        content: {
+          transcriptSegments: [
+            line('Mark', text),
+            line('Sarah', 'Fine, thanks.'),
+          ],
+        },
+      },
+    ],
+  });
+  const setup = async (storedText: string) => {
+    const hashes = await new ListeningAudioAuthoringService(
+      {
+        quiz: { findUnique: jest.fn().mockResolvedValue(quiz(storedText)) },
+      } as never,
+      {} as never,
+    ).validateContent(47);
+    const artifact = {
+      id: 9,
+      quizId: 47,
+      version: 1,
+      status: 'PUBLISHED',
+      r2Key: 'catalog/listening/practice/quiz-47/audio/v1/full.mp3',
+      r2Url: 'https://media.example/full.mp3',
+      contentHash: hashes.contentHash,
+      synthesisHash: 'rendered-with-the-earlier-voices',
+    };
+    const prisma = {
+      quiz: { findUnique: jest.fn().mockResolvedValue(quiz('How are you?')) },
+      listeningAudioArtifact: {
+        findFirst: jest.fn().mockResolvedValue(artifact),
+        findMany: jest.fn().mockResolvedValue([artifact]),
+      },
+    };
+    return new ListeningAudioAuthoringService(
+      prisma as never,
+      {
+        getPublicAssetUrl: (key: string) => 'https://media.example/' + key,
+      } as never,
+    );
+  };
+
+  it('still plays when only the voices would differ', async () => {
+    const svc = await setup('How are you?');
+    await expect(svc.getCurrentPublishedArtifact(47)).resolves.toMatchObject({
+      id: 9,
+    });
+    await expect(svc.getPublishedAudioUrl(47, {})).resolves.toMatchObject({
+      artifact: { id: 9 },
+    });
+  });
+
+  it('is stale once the script changes', async () => {
+    const svc = await setup('How were you?');
+    await expect(svc.getCurrentPublishedArtifact(47)).resolves.toBeNull();
+    await expect(svc.getPublishedAudioUrl(47, {})).rejects.toThrow('đã cũ');
+  });
+
+  it('is shown to the admin as outdated', async () => {
+    const svc = await setup('How are you?');
+    await expect(svc.listArtifacts(47)).resolves.toMatchObject([
+      { id: 9, isStale: true },
+    ]);
+  });
+});

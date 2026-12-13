@@ -883,12 +883,18 @@ export class ListeningAudioAuthoringService {
     };
   }
 
+  /**
+   * Learners keep an approved recording for as long as the script it reads is
+   * unchanged: contentHash, not synthesisHash, so a change to the voice rules
+   * does not silence published quizzes (47 and 53, 2026-12-13). Approving a new
+   * recording still needs the exact synthesisHash.
+   */
   async getCurrentPublishedArtifact(quizId: number) {
     const artifact = await this.getArtifact(quizId);
     if (!artifact) return null;
     try {
       const current = await this.validateContent(quizId);
-      return current.synthesisHash === artifact.synthesisHash ? artifact : null;
+      return current.contentHash === artifact.contentHash ? artifact : null;
     } catch {
       return null;
     }
@@ -1063,8 +1069,7 @@ export class ListeningAudioAuthoringService {
     const artifact = await this.getArtifact(quizId);
     const stale =
       !!artifact?.r2Key &&
-      (await this.validateContent(quizId)).synthesisHash !==
-        artifact.synthesisHash;
+      (await this.validateContent(quizId)).contentHash !== artifact.contentHash;
     const state = {
       at: Date.now(),
       artifact,

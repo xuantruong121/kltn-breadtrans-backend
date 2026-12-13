@@ -7,7 +7,7 @@ describe('published listening track state cache', () => {
     id: 7,
     version: 2,
     checksumSha256: 'abc',
-    synthesisHash: 'h1',
+    contentHash: 'h1',
     r2Key: 'catalog/listening/practice/quiz-58/audio/v2/full.mp3',
     r2Url: null,
   };
@@ -27,7 +27,7 @@ describe('published listening track state cache', () => {
       .mockResolvedValue(artifact as never);
     const validateContent = jest
       .spyOn(s as never, 'validateContent' as never)
-      .mockResolvedValue({ synthesisHash: 'h1' } as never);
+      .mockResolvedValue({ contentHash: 'h1' } as never);
     jest
       .spyOn(s as never, 'isPremiumListeningQuiz' as never)
       .mockResolvedValue(false as never);
@@ -59,7 +59,7 @@ describe('published listening track state cache', () => {
     jest.useFakeTimers({ now: 5_000_000 });
     const { svc, validateContent } = make();
     await svc.getPublishedAudioUrl(58);
-    validateContent.mockResolvedValue({ synthesisHash: 'edited' } as never);
+    validateContent.mockResolvedValue({ contentHash: 'edited' } as never);
     jest.setSystemTime(
       5_000_000 + ListeningAudioAuthoringService.PLAYABLE_TTL_MS + 1,
     );
