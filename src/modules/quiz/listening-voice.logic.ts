@@ -10,9 +10,8 @@
  * - a speaker whose name or role is known keeps that gender;
  * - an unknown speaker takes the gender fewer speakers have so far (a tie
  *   keeps the old rule: first slot female, second male);
- * - if every speaker still ends up on one gender, later speakers without an
- *   explicit voiceKey switch to the other one: the registry has one voice per
- *   gender and accent, and two speakers must never share a voice.
+ * - speakers of one gender take that gender's voices in turn (owner
+ *   2026-12-13: two of the three men of a stand-up shared one voice).
  *
  * Pure: no I/O.
  */
@@ -24,12 +23,12 @@ const FEMALE =
   /female|woman|lady|maya|nora|mia|linh|jenny|khách hàng|khach hang|customer-1|customer|caller|client|buyer|guest/;
 // Common first names, matched as whole words: AI drafts invent them freely.
 const MALE_NAMES = new Set(
-  'john david james tom michael mike peter paul robert daniel chris kevin brian jason ryan adam jack harry george william henry alex sam oliver lucas noah nam minh tuan hung duc khoa'.split(
+  'mr julian john david james tom michael mike peter paul robert daniel chris kevin brian jason ryan adam jack harry george william henry alex sam oliver lucas noah nam minh tuan hung duc khoa'.split(
     ' ',
   ),
 );
 const FEMALE_NAMES = new Set(
-  'sarah emma anna lisa kate sophie olivia emily lucy hannah amy rachel laura jessica grace chloe julia alice helen mary jane susan linda karen lily zoe ella ava mai lan hoa thu ngoc'.split(
+  'mrs ms miss clara sarah emma anna lisa kate sophie olivia emily lucy hannah amy rachel laura jessica grace chloe julia alice helen mary jane susan linda karen lily zoe ella ava mai lan hoa thu ngoc'.split(
     ' ',
   ),
 );
@@ -60,13 +59,11 @@ export function assignDialogueGenders(
   speakers: Array<{ id: string; voiceKey?: string }>,
 ): Map<string, VoiceGender> {
   const result = new Map<string, VoiceGender>();
-  const fixed = new Set<string>();
   const count = { male: 0, female: 0 };
   for (const { id, voiceKey } of speakers) {
     const gender = requestedGender(voiceKey) ?? speakerGender(id);
     if (!gender) continue;
     result.set(id, gender);
-    if (requestedGender(voiceKey)) fixed.add(id);
     count[gender]++;
   }
   speakers.forEach(({ id }, slot) => {
@@ -82,12 +79,42 @@ export function assignDialogueGenders(
     result.set(id, gender);
     count[gender]++;
   });
-  if (speakers.length > 1 && new Set(result.values()).size === 1) {
-    const only = result.get(speakers[0].id) as VoiceGender;
-    const other: VoiceGender = only === 'male' ? 'female' : 'male';
-    speakers.forEach(({ id }, slot) => {
-      if (slot > 0 && !fixed.has(id)) result.set(id, other);
-    });
+  return result;
+}
+
+/** Voices the registry holds for each gender and accent. */
+export const VOICES_PER_GENDER = 3;
+
+/**
+ * One voice per speaker ("male-02"). An explicit voiceKey keeps its number;
+ * the others take the first free voice of their gender, in order of appearance.
+ */
+export function assignDialogueVoiceKeys(
+  speakers: Array<{ id: string; voiceKey?: string }>,
+): Map<string, string> {
+  const genders = assignDialogueGenders(speakers);
+  const result = new Map<string, string>();
+  for (const { id, voiceKey } of speakers) {
+    if (!requestedGender(voiceKey)) continue;
+    const number = voiceKey?.match(/-(\d{2})$/)?.[1] ?? '01';
+    result.set(id, `${genders.get(id)}-${number}`);
+  }
+  const taken = new Set(result.values());
+  const spoken = { male: 0, female: 0 };
+  for (const { id } of speakers) {
+    if (result.has(id)) continue;
+    const gender = genders.get(id) as VoiceGender;
+    const keys = Array.from(
+      { length: VOICES_PER_GENDER },
+      (_, index) => `${gender}-0${index + 1}`,
+    );
+    // More speakers than voices: the gender's voices come round again.
+    const key =
+      keys.find((candidate) => !taken.has(candidate)) ??
+      keys[spoken[gender] % keys.length];
+    result.set(id, key);
+    taken.add(key);
+    spoken[gender]++;
   }
   return result;
 }

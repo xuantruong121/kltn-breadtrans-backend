@@ -1,11 +1,15 @@
 import {
   assignDialogueGenders,
+  assignDialogueVoiceKeys,
   requestedGender,
   speakerGender,
 } from './listening-voice.logic';
 
 const genders = (...ids: string[]) =>
   Object.fromEntries(assignDialogueGenders(ids.map((id) => ({ id }))));
+
+const voices = (...ids: string[]) =>
+  Object.fromEntries(assignDialogueVoiceKeys(ids.map((id) => ({ id }))));
 
 describe('dialogue voices (owner 2026-11-25: "Mark" and "Sarah" both got the male voice)', () => {
   it('gives Mark and Sarah different voices in either order', () => {
@@ -27,8 +31,52 @@ describe('dialogue voices (owner 2026-11-25: "Mark" and "Sarah" both got the mal
     expect(genders('speaker-1')).toEqual({ 'speaker-1': 'female' });
   });
 
-  it('never lets two speakers share one voice: a second man takes the other voice', () => {
-    expect(genders('Mark', 'David')).toEqual({ Mark: 'male', David: 'female' });
+  it('keeps two men male and gives them different voices', () => {
+    expect(genders('Mark', 'David')).toEqual({ Mark: 'male', David: 'male' });
+    expect(voices('Mark', 'David')).toEqual({
+      Mark: 'male-01',
+      David: 'male-02',
+    });
+  });
+
+  it('gives the three men of the stand-up three different voices (lesson 47)', () => {
+    expect(voices('Manager', 'Alex', 'Sam')).toEqual({
+      Manager: 'male-01',
+      Alex: 'male-02',
+      Sam: 'male-03',
+    });
+  });
+
+  it('gives two speakers of one gender and one of the other their own voices', () => {
+    expect(voices('Sarah', 'Emma', 'Mark')).toEqual({
+      Sarah: 'female-01',
+      Emma: 'female-02',
+      Mark: 'male-01',
+    });
+  });
+
+  it('keeps the number an explicit voiceKey asks for and fills around it', () => {
+    expect(
+      Object.fromEntries(
+        assignDialogueVoiceKeys([
+          { id: 'Mark' },
+          { id: 'David', voiceKey: 'en-us-male-01' },
+        ]),
+      ),
+    ).toEqual({ Mark: 'male-02', David: 'male-01' });
+  });
+
+  it('reads Julian, Clara and honorifics (lessons 57 and 58)', () => {
+    expect(genders('Julian', 'Clara')).toEqual({
+      Julian: 'male',
+      Clara: 'female',
+    });
+    expect(genders('Dr. Vance', 'Ms. Holloway')).toEqual({
+      'Dr. Vance': 'male',
+      'Ms. Holloway': 'female',
+    });
+    expect(speakerGender('Mr. Lee')).toBe('male');
+    expect(speakerGender('Mrs. Lee')).toBe('female');
   });
 
   it('an explicit voiceKey wins, even when both ask for the same voice', () => {
@@ -39,7 +87,15 @@ describe('dialogue voices (owner 2026-11-25: "Mark" and "Sarah" both got the mal
           { id: 'Sarah' },
         ]),
       ),
-    ).toEqual({ Mark: 'female', Sarah: 'male' });
+    ).toEqual({ Mark: 'female', Sarah: 'female' });
+    expect(
+      Object.fromEntries(
+        assignDialogueVoiceKeys([
+          { id: 'Mark', voiceKey: 'en-us-female-01' },
+          { id: 'Sarah' },
+        ]),
+      ),
+    ).toEqual({ Mark: 'female-01', Sarah: 'female-02' });
     expect(
       Object.fromEntries(
         assignDialogueGenders([

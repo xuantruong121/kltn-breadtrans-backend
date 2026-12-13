@@ -10,7 +10,7 @@ import { Prisma, QuizType } from '@prisma/client';
 import { createHash } from 'crypto';
 import * as SpeechSDK from 'microsoft-cognitiveservices-speech-sdk';
 import { PrismaService } from '../../prisma/prisma.service';
-import { assignDialogueGenders } from './listening-voice.logic';
+import { assignDialogueVoiceKeys } from './listening-voice.logic';
 import {
   isPrivateListeningMediaKey,
   PRIVATE_LISTENING_MEDIA_PREFIX,
@@ -66,6 +66,40 @@ export const LISTENING_VOICE_REGISTRY = {
   'en-gb-male-01': {
     voiceKey: 'en-gb-male-01',
     providerVoice: 'en-GB-RyanNeural',
+  },
+  // Second and third voices: speakers of one gender in one dialogue. They
+  // read in the neutral style (resolveDeliveryStyle).
+  'en-us-female-02': {
+    voiceKey: 'en-us-female-02',
+    providerVoice: 'en-US-AriaNeural',
+  },
+  'en-us-female-03': {
+    voiceKey: 'en-us-female-03',
+    providerVoice: 'en-US-MichelleNeural',
+  },
+  'en-us-male-02': {
+    voiceKey: 'en-us-male-02',
+    providerVoice: 'en-US-DavisNeural',
+  },
+  'en-us-male-03': {
+    voiceKey: 'en-us-male-03',
+    providerVoice: 'en-US-TonyNeural',
+  },
+  'en-gb-female-02': {
+    voiceKey: 'en-gb-female-02',
+    providerVoice: 'en-GB-LibbyNeural',
+  },
+  'en-gb-female-03': {
+    voiceKey: 'en-gb-female-03',
+    providerVoice: 'en-GB-HollieNeural',
+  },
+  'en-gb-male-02': {
+    voiceKey: 'en-gb-male-02',
+    providerVoice: 'en-GB-ThomasNeural',
+  },
+  'en-gb-male-03': {
+    voiceKey: 'en-gb-male-03',
+    providerVoice: 'en-GB-OliverNeural',
   },
 } as const;
 const PRODUCTION_PREFIX = 'catalog/listening/practice';
@@ -150,7 +184,8 @@ export function resolveListeningVoice(
       gender = isMale ? 'male' : 'female';
     }
   }
-  const key = `${normalizedAccent}-${gender}-01`;
+  const number = requestedVoiceKey?.match(/-(\d{2})$/)?.[1] ?? '01';
+  const key = `${normalizedAccent}-${gender}-${number}`;
   const resolved = (
     LISTENING_VOICE_REGISTRY as Record<
       string,
@@ -423,7 +458,7 @@ export class ListeningAudioAuthoringService {
           const id = segment.speakerId ?? segment.speaker ?? 'speaker-1';
           if (!firstVoiceKey.has(id)) firstVoiceKey.set(id, segment.voiceKey);
         }
-        const genders = assignDialogueGenders(
+        const voiceKeys = assignDialogueVoiceKeys(
           [...firstVoiceKey].map(([id, voiceKey]) => ({ id, voiceKey })),
         );
         let turnIndex = 0;
@@ -435,7 +470,7 @@ export class ListeningAudioAuthoringService {
           const voice = resolveListeningVoice(
             speakerId,
             accent,
-            segment.voiceKey ?? `${genders.get(speakerId) ?? 'female'}-01`,
+            segment.voiceKey ?? voiceKeys.get(speakerId) ?? 'female-01',
             speakerSlotMap.get(speakerId),
           );
           const expressive = resolveDeliveryStyle(
