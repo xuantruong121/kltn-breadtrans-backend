@@ -4,6 +4,7 @@ import {
   focusSkill,
   lastWeekLabel,
   summarizeWeeks,
+  weeklyPlan,
   weeklyReportMessage,
   weeklyReportType,
   type SkillWeek,
@@ -179,8 +180,8 @@ describe('weeklyReportMessage', () => {
     );
     expect(message.body).toContain('Còn 45 ngày tới ngày thi bạn đặt.');
     expect(message.body).toContain(PRACTICE_SCORE_NOTE);
-    // Opens the dashboard at the "Tuần này của bạn" card (WeekPlanCard).
-    expect(message.url).toBe('/dashboard#week-plan');
+    // Opens the weekly report dialog of the Monday it was sent.
+    expect(message.url).toBe('/notifications?report=2026-11-02');
   });
 
   it('nudges a learner who did nothing, without a score note', () => {
@@ -208,5 +209,30 @@ describe('weeklyReportMessage', () => {
 
   it('uses one notification type per week', () => {
     expect(weeklyReportType('2026-11-02')).toBe('weekly_report:2026-11-02');
+  });
+});
+
+describe('weeklyPlan', () => {
+  const level = (skill: 'LISTENING' | 'READING', ability: number) => ({
+    skill,
+    level: 'BASIC' as const,
+    unlockedLevel: 'BASIC' as const,
+    ability,
+  });
+
+  it('gives the weakest skill and the goal skills a larger target', () => {
+    const plan = weeklyPlan({ goal: 'TOEIC_SCORE', minutesPerDay: 30 }, [
+      level('LISTENING', 1.5),
+      level('READING', -0.25),
+    ]);
+    expect(plan.weakest).toBe('READING');
+    expect(plan.targets.READING).toBeGreaterThan(plan.targets.LISTENING);
+    expect(plan.targets.LISTENING).toBeGreaterThan(plan.targets.SPEAKING);
+  });
+
+  it('uses 15 minutes a day and no goal before onboarding', () => {
+    const plan = weeklyPlan(null, []);
+    expect(plan.weakest).toBeNull();
+    expect(plan.targets.LISTENING).toBe(plan.targets.READING);
   });
 });
