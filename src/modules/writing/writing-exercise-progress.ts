@@ -77,6 +77,22 @@ export function completedWritingQuizIds(
   );
 }
 
+/** Graded tasks out of all tasks of each exercise, for its catalog card. */
+export function writingTaskCounts(
+  questions: Array<{ id: number; quizId: number }>,
+  gradedQuestionIds: Iterable<number>,
+): Map<number, { done: number; total: number }> {
+  const graded = new Set(gradedQuestionIds);
+  const counts = new Map<number, { done: number; total: number }>();
+  for (const q of questions) {
+    const c = counts.get(q.quizId) ?? { done: 0, total: 0 };
+    c.total += 1;
+    if (graded.has(q.id)) c.done += 1;
+    counts.set(q.quizId, c);
+  }
+  return counts;
+}
+
 /**
  * Catalog learning state of each exercise: COMPLETED when every task has a
  * graded answer (the same rule as completedWritingQuizIds and the reward),
@@ -86,16 +102,8 @@ export function writingCompletionStatuses(
   questions: Array<{ id: number; quizId: number }>,
   gradedQuestionIds: Iterable<number>,
 ): Map<number, 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED'> {
-  const graded = new Set(gradedQuestionIds);
-  const counts = new Map<number, { done: number; total: number }>();
-  for (const q of questions) {
-    const c = counts.get(q.quizId) ?? { done: 0, total: 0 };
-    c.total += 1;
-    if (graded.has(q.id)) c.done += 1;
-    counts.set(q.quizId, c);
-  }
   return new Map(
-    [...counts].map(([id, c]) => [
+    [...writingTaskCounts(questions, gradedQuestionIds)].map(([id, c]) => [
       id,
       c.done === 0
         ? 'NOT_STARTED'

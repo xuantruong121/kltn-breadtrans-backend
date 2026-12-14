@@ -32,7 +32,7 @@ const CANDIDATES = [
   item('LISTENING', 2),
   item('READING', 3),
   item('READING', 6),
-  item('SPEAKING', 30, 'SPEAKING_SET'),
+  { ...item('SPEAKING', 30, 'SPEAKING_SET'), route: '/speaking/30?set=s' },
   item('WRITING', 5),
 ];
 // 10:00 on 26/11 in Vietnam; the learner day began at 00:01 Vietnam time.
@@ -42,12 +42,27 @@ const DAY_START = new Date('2026-11-25T17:01:00.000Z');
 function service(
   events: unknown[] = [],
   time: { skill: string; seconds: number }[] = [],
+  partial: {
+    recordings?: { exerciseId: number; overallScore: number }[];
+    writingSubmissions?: { quizId: number }[];
+    questions?: { id: number; quizId: number; content: unknown }[];
+    results?: unknown[];
+  } = {},
 ) {
   (loadCandidates as jest.Mock).mockResolvedValue({
     candidates: CANDIDATES,
     setKeyOfExercise: new Map([
       [30, 30],
       [31, 30],
+    ]),
+    setExercises: new Map([
+      [
+        30,
+        [
+          { id: 30, taskType: 'READ_ALOUD' },
+          { id: 31, taskType: 'READ_ALOUD' },
+        ],
+      ],
     ]),
   });
   (loadLearnerState as jest.Mock).mockResolvedValue({
@@ -72,6 +87,16 @@ function service(
     grammarAttempt: { findMany: jest.fn().mockResolvedValue([]) },
     vocabTopic: { findMany: jest.fn().mockResolvedValue([]) },
     userVocabWordProgress: { findMany: jest.fn().mockResolvedValue([]) },
+    speakingSubmission: {
+      findMany: jest.fn().mockResolvedValue(partial.recordings ?? []),
+    },
+    submission: {
+      findMany: jest.fn().mockResolvedValue(partial.writingSubmissions ?? []),
+    },
+    question: {
+      findMany: jest.fn().mockResolvedValue(partial.questions ?? []),
+    },
+    result: { findMany: jest.fn().mockResolvedValue(partial.results ?? []) },
   };
   const svc = new LearningPathService(
     db as never,
@@ -170,5 +195,85 @@ describe('LearningPathService.today: four skills a day (2026-11-26)', () => {
       item: { contentType: 'SPEAKING_SET', contentId: 30 },
       done: { items: 1, scorePercent: 65 },
     });
+  });
+});
+
+describe('LearningPathService.today: an exercise left half way (2026-12-14)', () => {
+  const recording = {
+    skill: 'SPEAKING',
+    contentType: 'SPEAKING_SET',
+    contentId: 30,
+    scorePercent: 84,
+    createdAt: new Date('2026-11-26T02:00:00.000Z'),
+  };
+
+  it('keeps a half recorded set to do and opens its next question', async () => {
+    const { svc } = service([recording], [], {
+      recordings: [{ exerciseId: 30, overallScore: 8.4 }],
+    });
+    const slot = (await svc.today(7, NOW)).slots[2];
+    expect(slot).toMatchObject({
+      skill: 'SPEAKING',
+      state: 'TODO',
+      done: null,
+      doing: { answered: 1, total: 2 },
+      item: { contentId: 30, route: '/speaking/31?set=s' },
+    });
+  });
+
+  it('a fully recorded set is done, with the average of its questions', async () => {
+    const { svc } = service([recording], [], {
+      recordings: [
+        { exerciseId: 30, overallScore: 8.4 },
+        { exerciseId: 31, overallScore: 6 },
+      ],
+    });
+    const slot = (await svc.today(7, NOW)).slots[2];
+    expect(slot).toMatchObject({
+      state: 'DONE',
+      doing: null,
+      done: { items: 1, scorePercent: 72 },
+    });
+  });
+
+  it('shows a Writing exercise with some tasks graded today as half done', async () => {
+    const { svc } = service([], [], {
+      writingSubmissions: [{ quizId: 5 }],
+      questions: [
+        { id: 51, quizId: 5, content: {} },
+        { id: 52, quizId: 5, content: {} },
+      ],
+      results: [
+        {
+          questionId: 51,
+          score: 9,
+          submission: {
+            id: 1,
+            submittedAt: NOW,
+            aiFeedback: '{"maxScore":10}',
+          },
+        },
+      ],
+    });
+    const today = await svc.today(7, NOW);
+    expect(today.slots[3]).toMatchObject({
+      skill: 'WRITING',
+      state: 'TODO',
+      doing: { answered: 1, total: 2 },
+      item: { contentId: 5 },
+    });
+    expect(today.more.map((m) => m.contentId)).not.toContain(5);
+  });
+
+  it('leaves picture sets alone: each picture is its own exercise', async () => {
+    const { svc } = service([], [], {
+      writingSubmissions: [{ quizId: 5 }],
+      questions: [
+        { id: 51, quizId: 5, content: { taskType: 'PICTURE_SENTENCE' } },
+        { id: 52, quizId: 5, content: { taskType: 'PICTURE_SENTENCE' } },
+      ],
+    });
+    const slot = (await svc.today(7, NOW)).slots[3];
+    expect(slot.doing).toBeNull();
   });
 });

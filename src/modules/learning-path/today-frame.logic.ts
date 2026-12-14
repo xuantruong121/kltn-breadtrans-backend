@@ -49,11 +49,49 @@ export function eventKey(
   return contentKey({ type: e.contentType, id: e.contentId });
 }
 
-/** Today's practice per skill, from today's attempts and study time. */
+/** A multi-part exercise the learner has started and not finished. */
+export type PartialItem = { key: string; answered: number; total: number };
+
+/**
+ * How far a speaking set is, counted as its catalog card does (any scored
+ * recording of a question), and the set's score once every question is in:
+ * the mean of each question's latest recording. Rows are oldest first.
+ */
+export function setProgress(
+  exerciseIds: number[],
+  recordings: { exerciseId: number; overallScore: number | null }[],
+) {
+  const latest = new Map<number, number | null>();
+  for (const r of recordings) latest.set(r.exerciseId, r.overallScore);
+  const scores = exerciseIds.flatMap((id) => {
+    const score = latest.get(id);
+    return score === null || score === undefined ? [] : [score];
+  });
+  const nextId = exerciseIds.find((id) => !latest.has(id)) ?? null;
+  return {
+    answered: exerciseIds.filter((id) => latest.has(id)).length,
+    total: exerciseIds.length,
+    nextId,
+    percent:
+      nextId === null && scores.length > 0
+        ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10)
+        : null,
+  };
+}
+
+/**
+ * Today's practice per skill, from today's attempts and study time. An
+ * exercise still half done (`open`) is not an item practised; `scores` gives
+ * an exercise's own score in place of its last attempt's.
+ */
 export function skillDays(
   events: TodayEvent[],
   time: { skill: string; seconds: number }[],
   setKeyOfExercise: Map<number, number>,
+  {
+    open = new Set<string>(),
+    scores = new Map<string, number>(),
+  }: { open?: Set<string>; scores?: Map<string, number> } = {},
 ): Record<PracticeSkill, SkillDay> {
   const out = Object.fromEntries(
     PRACTICE_SKILLS.map((s) => [s, { seconds: 0, items: 0, last: null }]),
@@ -70,11 +108,12 @@ export function skillDays(
     const day = out[e.skill];
     if (!day) continue;
     const key = eventKey(e, setKeyOfExercise);
+    if (open.has(key)) continue;
     const seen = keys.get(e.skill) ?? new Set<string>();
     seen.add(key);
     keys.set(e.skill, seen);
     day.items = seen.size;
-    day.last = { key, scorePercent: e.scorePercent };
+    day.last = { key, scorePercent: scores.get(key) ?? e.scorePercent };
   }
   return out;
 }
@@ -88,6 +127,8 @@ export type FrameSlot = {
   /** Today's last item of the skill, when DONE. */
   doneKey: string | null;
   done: { items: number; scorePercent: number | null } | null;
+  /** The exercise left half way; its slot stays TODO, with no pick. */
+  doing: PartialItem | null;
   /** Suggested by the balance nudge. */
   nudged: boolean;
 };
@@ -104,6 +145,7 @@ export type Balance = {
 export function dailyFrame(
   picks: Partial<Record<PracticeSkill, Recommendation>>,
   days: Record<PracticeSkill, SkillDay>,
+  doing: Partial<Record<PracticeSkill, PartialItem>> = {},
 ): { slots: FrameSlot[]; balance: Balance | null } {
   const slots: FrameSlot[] = PRACTICE_SKILLS.map((skill) => {
     const day = days[skill];
@@ -117,16 +159,19 @@ export function dailyFrame(
           items: day.items,
           scorePercent: day.last?.scorePercent ?? null,
         },
+        doing: null,
         nudged: false,
       };
     }
-    const pick = picks[skill] ?? null;
+    const half = doing[skill] ?? null;
+    const pick = half ? null : (picks[skill] ?? null);
     return {
       skill,
-      state: pick ? 'TODO' : 'EMPTY',
+      state: half || pick ? 'TODO' : 'EMPTY',
       pick,
       doneKey: null,
       done: null,
+      doing: half,
       nudged: false,
     };
   });

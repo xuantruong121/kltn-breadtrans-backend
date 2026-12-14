@@ -2,6 +2,7 @@ import {
   completedWritingQuizIds,
   writingCompletionXp,
   writingCompletionStatuses,
+  writingTaskCounts,
 } from './writing-exercise-progress';
 
 describe('completedWritingQuizIds', () => {
@@ -56,5 +57,16 @@ describe('writingCompletionStatuses', () => {
     expect(statuses.get(4)).toBe('IN_PROGRESS');
     expect(statuses.get(7)).toBe('COMPLETED');
     expect(statuses.get(9)).toBe('NOT_STARTED');
+  });
+
+  it('counts graded and total tasks, a task graded twice once', () => {
+    const questions = [
+      { id: 1, quizId: 4 },
+      { id: 2, quizId: 4 },
+      { id: 3, quizId: 7 },
+    ];
+    const counts = writingTaskCounts(questions, [1, 1]);
+    expect(counts.get(4)).toEqual({ done: 1, total: 2 });
+    expect(counts.get(7)).toEqual({ done: 0, total: 1 });
   });
 });
