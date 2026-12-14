@@ -27,7 +27,11 @@ import {
   weekStart,
   weeklyTargets,
 } from './week.logic';
-import { loadCandidates, loadLearnerState } from './learning-path.catalog';
+import {
+  loadCandidates,
+  loadLearnerState,
+  type Catalog,
+} from './learning-path.catalog';
 import {
   GOAL_SKILLS,
   contentKey,
@@ -37,7 +41,16 @@ import {
   weakestSkill,
   type Recommendation,
 } from './recommendation.logic';
-import { dailyFrame, eventKey, skillDays } from './today-frame.logic';
+import {
+  dailyFrame,
+  eventKey,
+  setProgress,
+  skillDays,
+  type PartialItem,
+  type TodayEvent,
+} from './today-frame.logic';
+import { PICTURE_SENTENCE } from '../writing/practice-writing-grading';
+import { loadWritingExerciseProgress } from '../writing/writing-exercise-progress';
 import {
   QUEST_TARGET_TYPES,
   questTargetFor,
@@ -144,7 +157,8 @@ export class LearningPathService {
         select: { skill: true, seconds: true },
       }),
     ]);
-    const days = skillDays(events, time, catalog.setKeyOfExercise);
+    const half = await this.halfDone(userId, catalog, events, now);
+    const days = skillDays(events, time, catalog.setKeyOfExercise, half);
     const picks: Partial<Record<PracticeSkill, Recommendation>> = {};
     for (const skill of PRACTICE_SKILLS) {
       const [first] = recommend(catalog.candidates, learner, {
@@ -154,7 +168,7 @@ export class LearningPathService {
       });
       if (first) picks[skill] = first;
     }
-    const { slots, balance } = dailyFrame(picks, days);
+    const { slots, balance } = dailyFrame(picks, days, half.doing);
 
     const byKey = new Map(catalog.candidates.map((c) => [contentKey(c), c]));
     const weakest = weakestSkill(learner);
@@ -174,24 +188,34 @@ export class LearningPathService {
     const taken = new Set<string>([
       ...Object.values(picks).map((r) => contentKey(r.candidate)),
       ...events.map((e) => eventKey(e, catalog.setKeyOfExercise)),
+      ...half.open,
     ]);
     const ranked = recommend(catalog.candidates, learner, { limit: 24 });
 
     return {
       dayKey,
       minutesPerDay: learner.minutesPerDay,
-      slots: slots.map((s) => ({
-        skill: s.skill,
-        state: s.state,
-        item:
-          s.state === 'DONE'
-            ? doneView(s.doneKey)
-            : s.pick
-              ? this.view(s.pick, learner.saved)
-              : null,
-        done: s.done,
-        nudged: s.nudged,
-      })),
+      slots: slots.map((s) => {
+        const partial = s.doing ? doneView(s.doing.key) : null;
+        const route = s.doing ? half.routes.get(s.doing.key) : undefined;
+        return {
+          skill: s.skill,
+          state: s.state,
+          item:
+            s.state === 'DONE'
+              ? doneView(s.doneKey)
+              : partial
+                ? { ...partial, reasons: [], route: route ?? partial.route }
+                : s.pick
+                  ? this.view(s.pick, learner.saved)
+                  : null,
+          done: s.done,
+          doing: s.doing
+            ? { answered: s.doing.answered, total: s.doing.total }
+            : null,
+          nudged: s.nudged,
+        };
+      }),
       balance,
       // Open picks still to do, for clients that read the old list.
       items: slots
@@ -205,6 +229,114 @@ export class LearningPathService {
         FOUNDATION_ITEMS,
       ),
     };
+  }
+
+  /**
+   * The multi-part exercises touched today that are not finished, the newest
+   * per skill: a speaking set with questions still to record, and a Writing
+   * exercise with tasks still to grade (pictures stand alone). Also where
+   * each one resumes, and the score of a set that is now complete.
+   */
+  private async halfDone(
+    userId: number,
+    catalog: Catalog,
+    events: TodayEvent[],
+    now: Date,
+  ) {
+    const open = new Set<string>();
+    const scores = new Map<string, number>();
+    const routes = new Map<string, string>();
+    const doing: Partial<Record<PracticeSkill, PartialItem>> = {};
+    const byKey = new Map(catalog.candidates.map((c) => [contentKey(c), c]));
+
+    const spoken = [...events]
+      .filter((e) => e.contentType === 'SPEAKING_SET')
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .map((e) => ({
+        key: eventKey(e, catalog.setKeyOfExercise),
+        first: catalog.setKeyOfExercise.get(e.contentId) ?? e.contentId,
+      }));
+    const sets = new Map(spoken.map((s) => [s.key, s.first]));
+    const exerciseIds = (first: number) =>
+      catalog.setExercises.get(first)?.map((e) => e.id) ?? [];
+    const recordings = sets.size
+      ? await this.prisma.speakingSubmission.findMany({
+          where: {
+            userId,
+            status: 'COMPLETED',
+            exerciseId: { in: [...sets.values()].flatMap(exerciseIds) },
+          },
+          select: { exerciseId: true, overallScore: true },
+          orderBy: { id: 'asc' },
+        })
+      : [];
+    for (const [key, first] of sets) {
+      const ids = exerciseIds(first);
+      const progress = setProgress(
+        ids,
+        recordings.filter((r) => ids.includes(r.exerciseId)),
+      );
+      if (progress.percent !== null) scores.set(key, progress.percent);
+      if (progress.nextId === null || progress.answered === 0) continue;
+      open.add(key);
+      doing.SPEAKING ??= {
+        key,
+        answered: progress.answered,
+        total: progress.total,
+      };
+      const route = byKey.get(key)?.route;
+      if (route) {
+        routes.set(
+          key,
+          route.replace(/^\/speaking\/\d+/, `/speaking/${progress.nextId}`),
+        );
+      }
+    }
+
+    const writingIds = catalog.candidates
+      .filter((c) => c.type === 'QUIZ' && c.skill === 'WRITING')
+      .map((c) => c.id);
+    const written = writingIds.length
+      ? await this.prisma.submission.findMany({
+          where: {
+            userId,
+            quizId: { in: writingIds },
+            submittedAt: { gte: getLearnerDayStart(now) },
+          },
+          select: { quizId: true },
+          orderBy: { submittedAt: 'desc' },
+        })
+      : [];
+    const quizIds = [...new Set(written.map((s) => s.quizId))];
+    const questions = quizIds.length
+      ? await this.prisma.question.findMany({
+          where: { quizId: { in: quizIds } },
+          select: { id: true, quizId: true, content: true },
+          orderBy: [{ order: 'asc' }, { id: 'asc' }],
+        })
+      : [];
+    for (const quizId of quizIds) {
+      const tasks = questions.filter((q) => q.quizId === quizId);
+      const picture =
+        (tasks[0]?.content as { taskType?: unknown } | null)?.taskType ===
+        PICTURE_SENTENCE;
+      if (tasks.length < 2 || picture) continue;
+      const { summary } = await loadWritingExerciseProgress(
+        this.prisma,
+        userId,
+        quizId,
+        tasks.map((q) => q.id),
+      );
+      if (summary.complete || summary.answered === 0) continue;
+      const key = contentKey({ type: 'QUIZ', id: quizId });
+      open.add(key);
+      doing.WRITING ??= {
+        key,
+        answered: summary.answered,
+        total: summary.total,
+      };
+    }
+    return { open, scores, routes, doing };
   }
 
   /**

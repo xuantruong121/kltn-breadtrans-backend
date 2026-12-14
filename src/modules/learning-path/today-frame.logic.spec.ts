@@ -3,6 +3,7 @@ import type { Recommendation } from './recommendation.logic';
 import {
   dailyFrame,
   eventKey,
+  setProgress,
   skillDays,
   type TodayEvent,
 } from './today-frame.logic';
@@ -231,5 +232,68 @@ describe('dailyFrame', () => {
       ),
     );
     expect(balance?.suggest).toEqual(['READING', 'SPEAKING']);
+  });
+});
+
+describe('an exercise left half way (2026-12-14)', () => {
+  const half = { key: 'SPEAKING_SET:30', answered: 2, total: 5 };
+
+  it('is not counted as practised, and keeps the set average once complete', () => {
+    const events = [event('SPEAKING', 30, 70, 2), event('SPEAKING', 31, 84, 3)];
+    const open = skillDays(events, [], setKeys, {
+      open: new Set(['SPEAKING_SET:30']),
+    });
+    expect(open.SPEAKING).toEqual({ seconds: 0, items: 0, last: null });
+
+    const full = skillDays(events, [], setKeys, {
+      scores: new Map([['SPEAKING_SET:30', 77]]),
+    });
+    expect(full.SPEAKING.last).toEqual({
+      key: 'SPEAKING_SET:30',
+      scorePercent: 77,
+    });
+  });
+
+  it('keeps the slot to do, with how far the learner is, and no nudge', () => {
+    const { slots, balance } = dailyFrame(
+      allPicks,
+      daysOf([], [['LISTENING', 25 * 60]]),
+      { SPEAKING: half },
+    );
+    expect(slots[2]).toMatchObject({
+      state: 'TODO',
+      pick: null,
+      doneKey: null,
+      doing: half,
+      nudged: false,
+    });
+    expect(balance?.suggest).toEqual(['READING', 'WRITING']);
+  });
+
+  it('a skill with a finished item today stays done', () => {
+    const { slots } = dailyFrame(
+      allPicks,
+      daysOf([event('LISTENING', 7, 50, 2)]),
+      { LISTENING: { key: 'QUIZ:9', answered: 1, total: 5 } },
+    );
+    expect(slots[0]).toMatchObject({ state: 'DONE', doing: null });
+  });
+
+  it('counts the recorded questions of a set and averages them when all are in', () => {
+    const rows = [
+      { exerciseId: 30, overallScore: 4 },
+      { exerciseId: 31, overallScore: 9 },
+      { exerciseId: 30, overallScore: 7 },
+    ];
+    expect(setProgress([30, 31, 32], rows)).toEqual({
+      answered: 2,
+      total: 3,
+      nextId: 32,
+      percent: null,
+    });
+    // The latest recording of each question: 7, 9 and 8.
+    expect(
+      setProgress([30, 31, 32], [...rows, { exerciseId: 32, overallScore: 8 }]),
+    ).toEqual({ answered: 3, total: 3, nextId: null, percent: 80 });
   });
 });

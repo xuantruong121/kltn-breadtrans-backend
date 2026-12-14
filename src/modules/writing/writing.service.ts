@@ -4,6 +4,7 @@ import {
   completedWritingQuizIds,
   loadWritingExerciseProgress,
   writingCompletionStatuses,
+  writingTaskCounts,
   writingCompletionXp,
 } from './writing-exercise-progress';
 import {
@@ -741,6 +742,11 @@ export class WritingService {
       gradedResults.map((r) => r.questionId),
     );
 
+    const counts = writingTaskCounts(
+      allQuestions,
+      gradedResults.map((r) => r.questionId),
+    );
+
     const accessByQuiz = await this.resolveWritingAccess(quizzes, userId, role);
 
     // "Viết câu theo tranh": every task's picture and cue words, so the
@@ -805,6 +811,8 @@ export class WritingService {
           taskType: content.taskType,
           isCompleted: completedQuizIds.has(q.id),
           completionStatus: statuses.get(q.id) ?? 'NOT_STARTED',
+          gradedCount: counts.get(q.id)?.done ?? 0,
+          taskCount: counts.get(q.id)?.total ?? 0,
           ...(pictureTasksByQuiz.has(q.id)
             ? { pictureTasks: pictureTasksByQuiz.get(q.id) }
             : {}),
