@@ -3,6 +3,8 @@ import type { Recommendation } from './recommendation.logic';
 import {
   dailyFrame,
   eventKey,
+  markedResult,
+  quizResult,
   setProgress,
   skillDays,
   type TodayEvent,
@@ -295,5 +297,29 @@ describe('an exercise left half way (2026-12-14)', () => {
     expect(
       setProgress([30, 31, 32], [...rows, { exerciseId: 32, overallScore: 8 }]),
     ).toEqual({ answered: 3, total: 3, nextId: null, percent: 80 });
+  });
+});
+
+describe('the result a done slot shows (2026-12-14)', () => {
+  it('counts the right answers of a Listening or Reading quiz', () => {
+    const answers = [true, true, true, true, false].map((isCorrect) => ({
+      isCorrect,
+    }));
+    expect(quizResult(answers)).toEqual({
+      kind: 'CORRECT',
+      correct: 4,
+      total: 5,
+    });
+    expect(quizResult([])).toBeNull();
+  });
+
+  it('puts several AI marked tasks on a 10 point average', () => {
+    expect(markedResult(5, 70)).toEqual({
+      kind: 'AVERAGE',
+      tasks: 5,
+      score: 7,
+    });
+    expect(markedResult(1, 84)).toEqual({ kind: 'AI', score: 8.4, max: 10 });
+    expect(markedResult(5, null)).toBeNull();
   });
 });

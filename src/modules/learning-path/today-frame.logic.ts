@@ -80,6 +80,41 @@ export function setProgress(
 }
 
 /**
+ * What the learner got on the item a done slot shows, in the terms of its
+ * result page (owner 2026-12-14: one "điểm %" for both right answers and AI
+ * marks read as the same thing).
+ */
+export type TodayResult =
+  /** Listening, Reading: right answers out of all questions. */
+  | { kind: 'CORRECT'; correct: number; total: number }
+  /** One AI marked task, on its own scale. */
+  | { kind: 'AI'; score: number; max: number }
+  /** Several AI marked tasks: their average out of 10. */
+  | { kind: 'AVERAGE'; tasks: number; score: number };
+
+export function quizResult(
+  results: { isCorrect: boolean | null }[],
+): TodayResult | null {
+  if (results.length === 0) return null;
+  return {
+    kind: 'CORRECT',
+    correct: results.filter((r) => r.isCorrect).length,
+    total: results.length,
+  };
+}
+
+/** An exercise's percent, over `tasks` AI marked tasks, shown out of 10. */
+export function markedResult(
+  tasks: number,
+  percent: number | null,
+): TodayResult | null {
+  if (percent === null) return null;
+  return tasks > 1
+    ? { kind: 'AVERAGE', tasks, score: percent / 10 }
+    : { kind: 'AI', score: percent / 10, max: 10 };
+}
+
+/**
  * Today's practice per skill, from today's attempts and study time. An
  * exercise still half done (`open`) is not an item practised; `scores` gives
  * an exercise's own score in place of its last attempt's.
