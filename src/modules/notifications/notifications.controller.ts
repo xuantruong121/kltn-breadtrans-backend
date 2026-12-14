@@ -22,11 +22,33 @@ import {
 } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { NotificationsService } from './notifications.service';
+import { WeeklyReportService } from './weekly-report.service';
 import { SubscribeDto, UnsubscribeDto } from './dto/push-subscription.dto';
 
 @Controller('notifications')
 export class NotificationsController {
-  constructor(private readonly notificationsService: NotificationsService) {}
+  constructor(
+    private readonly notificationsService: NotificationsService,
+    private readonly weeklyReports: WeeklyReportService,
+  ) {}
+
+  @Get('weekly-report')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Báo cáo luyện tập của tuần trước ngày thứ Hai đã chọn, của chính học viên đang đăng nhập',
+  })
+  @ApiQuery({ name: 'week', description: 'Thứ Hai gửi báo cáo, YYYY-MM-DD' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Số bài và điểm từng kỹ năng, bài đã luyện, lỗi hay gặp và gợi ý (chỉ cho tuần đang chạy). Chỉ số luyện tập nội bộ.',
+  })
+  @ApiResponse({ status: 400, description: 'Không phải một thứ Hai đã qua' })
+  weeklyReport(@Req() req: any, @Query('week') week = '') {
+    return this.weeklyReports.report(req.user.id, String(week));
+  }
 
   @Get('public-key')
   getPublicKey() {

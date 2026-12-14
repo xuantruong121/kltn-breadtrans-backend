@@ -6,10 +6,17 @@
  * Scores are BreadTrans practice percentages. The message says so in plain
  * words: they are internal practice indicators, not an official exam score.
  */
-import type { PracticeSkill } from '@prisma/client';
+import type { LearningGoal, PracticeSkill } from '@prisma/client';
 
+import { getBusinessDayKey } from '../../common/time/business-time.util';
 import { PRACTICE_SKILLS } from '../learning-path/placement.logic';
-import { SKILL_LABEL } from '../learning-path/recommendation.logic';
+import {
+  GOAL_SKILLS,
+  SKILL_LABEL,
+  weakestSkill,
+  type LearnerState,
+} from '../learning-path/recommendation.logic';
+import { skillWeights, weeklyTargets } from '../learning-path/week.logic';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -42,6 +49,29 @@ const mean = (values: number[]) =>
   values.length
     ? Math.round(values.reduce((sum, v) => sum + v, 0) / values.length)
     : null;
+
+/**
+ * The weakest skill and this week's targets, the same numbers as the
+ * dashboard "Tuần này" card (learning-path week()).
+ */
+export function weeklyPlan(
+  profile: { goal: LearningGoal; minutesPerDay: number } | null | undefined,
+  levels: ({ skill: PracticeSkill } & NonNullable<
+    LearnerState['skills'][PracticeSkill]
+  >)[],
+) {
+  const skills: LearnerState['skills'] = {};
+  for (const { skill, level, unlockedLevel, ability } of levels)
+    skills[skill] = { level, unlockedLevel, ability };
+  const weakest = weakestSkill({ skills });
+  return {
+    weakest,
+    targets: weeklyTargets(
+      profile?.minutesPerDay ?? 15,
+      skillWeights(GOAL_SKILLS[profile?.goal ?? 'GENERAL'], weakest),
+    ),
+  };
+}
 
 /**
  * Splits the events into last week [weekStart - 7d, weekStart) and the week
@@ -180,7 +210,8 @@ export function weeklyReportMessage(input: {
         ? 'Tuần mới, bắt đầu lại nhé'
         : `Tuần qua bạn luyện ${total} bài`,
     body: parts.join(' '),
-    // The dashboard "Tuần này của bạn" card (FE WeekPlanCard, id week-plan).
-    url: '/dashboard#week-plan',
+    // The app opens its report dialog from the type; the URL is for a click on
+    // the browser notification, which opens a new tab.
+    url: `/notifications?report=${getBusinessDayKey(input.weekStart)}`,
   };
 }

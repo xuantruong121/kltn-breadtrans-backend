@@ -23,19 +23,11 @@ import {
 import {
   daysUntil,
   summarizeWeeks,
+  weeklyPlan,
   weeklyReportMessage,
   weeklyReportType,
 } from './weekly-report.logic';
-import {
-  skillWeights,
-  weekStart,
-  weeklyTargets,
-} from '../learning-path/week.logic';
-import {
-  GOAL_SKILLS,
-  weakestSkill,
-  type LearnerState,
-} from '../learning-path/recommendation.logic';
+import { weekStart } from '../learning-path/week.logic';
 import { isWinbackDay, winbackMessage, winbackType } from './winback-message';
 import {
   ACTIVE_WITHIN_DAYS,
@@ -368,18 +360,9 @@ export class NotificationsCronService {
     let sent = 0;
     for (const learner of learners) {
       const profile = learner.learnerProfile;
-      const skills: LearnerState['skills'] = {};
-      for (const l of levels.filter((l) => l.userId === learner.id))
-        skills[l.skill] = {
-          level: l.level,
-          unlockedLevel: l.unlockedLevel,
-          ability: l.ability,
-        };
-      const weakest = weakestSkill({ skills });
-      // Same targets as the dashboard "Tuần này" (learning-path week()).
-      const targets = weeklyTargets(
-        profile?.minutesPerDay ?? 15,
-        skillWeights(GOAL_SKILLS[profile?.goal ?? 'GENERAL'], weakest),
+      const { weakest, targets } = weeklyPlan(
+        profile,
+        levels.filter((l) => l.userId === learner.id),
       );
       const message = weeklyReportMessage({
         weakest,
