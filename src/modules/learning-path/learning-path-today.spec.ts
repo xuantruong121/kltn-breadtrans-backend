@@ -47,6 +47,7 @@ function service(
     writingSubmissions?: { quizId: number }[];
     questions?: { id: number; quizId: number; content: unknown }[];
     results?: unknown[];
+    latestSubmission?: unknown;
   } = {},
 ) {
   (loadCandidates as jest.Mock).mockResolvedValue({
@@ -92,6 +93,7 @@ function service(
     },
     submission: {
       findMany: jest.fn().mockResolvedValue(partial.writingSubmissions ?? []),
+      findFirst: jest.fn().mockResolvedValue(partial.latestSubmission ?? null),
     },
     question: {
       findMany: jest.fn().mockResolvedValue(partial.questions ?? []),
@@ -275,5 +277,110 @@ describe('LearningPathService.today: an exercise left half way (2026-12-14)', ()
     });
     const slot = (await svc.today(7, NOW)).slots[3];
     expect(slot.doing).toBeNull();
+  });
+});
+
+describe('LearningPathService.today: what a done slot got (2026-12-14)', () => {
+  const done = (
+    skill: PracticeSkill,
+    contentId: number,
+    scorePercent: number,
+    contentType = 'QUIZ',
+  ) => ({
+    skill,
+    contentType,
+    contentId,
+    scorePercent,
+    createdAt: new Date('2026-11-26T02:00:00.000Z'),
+  });
+  const graded = (questionId: number, score: number, max: number, id = 1) => ({
+    questionId,
+    score,
+    submission: {
+      id,
+      submittedAt: NOW,
+      aiFeedback: JSON.stringify({ maxScore: max }),
+    },
+  });
+
+  it('Listening: right answers out of the questions of the latest attempt', async () => {
+    const { svc, db } = service([done('LISTENING', 1, 80)], [], {
+      latestSubmission: {
+        results: [true, true, true, true, false].map((isCorrect) => ({
+          isCorrect,
+        })),
+      },
+    });
+    const slot = (await svc.today(7, NOW)).slots[0];
+    expect(slot.done).toEqual({
+      items: 1,
+      scorePercent: 80,
+      result: { kind: 'CORRECT', correct: 4, total: 5 },
+    });
+    expect(db.submission.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: 7, quizId: 1 },
+        orderBy: { submittedAt: 'desc' },
+      }),
+    );
+  });
+
+  it('Writing with one task: the AI score on the scale of that task', async () => {
+    const { svc } = service([done('WRITING', 5, 30)], [], {
+      questions: [{ id: 51, quizId: 5, content: {} }],
+      results: [graded(51, 3, 10)],
+    });
+    const slot = (await svc.today(7, NOW)).slots[3];
+    expect(slot.done?.result).toEqual({ kind: 'AI', score: 3, max: 10 });
+  });
+
+  it('Writing with several tasks: how many, and their average out of 10', async () => {
+    const { svc } = service([done('WRITING', 5, 70)], [], {
+      questions: [
+        { id: 51, quizId: 5, content: {} },
+        { id: 52, quizId: 5, content: {} },
+      ],
+      results: [graded(51, 9, 10), graded(52, 2, 4)],
+    });
+    const slot = (await svc.today(7, NOW)).slots[3];
+    expect(slot.done?.result).toEqual({
+      kind: 'AVERAGE',
+      tasks: 2,
+      score: 7,
+    });
+  });
+
+  it('pictures stand alone: the newest graded picture', async () => {
+    const picture = { taskType: 'PICTURE_SENTENCE' };
+    const { svc } = service([done('WRITING', 5, 67)], [], {
+      questions: [
+        { id: 51, quizId: 5, content: picture },
+        { id: 52, quizId: 5, content: picture },
+      ],
+      results: [graded(52, 2, 3, 9), graded(51, 1, 3, 4)],
+    });
+    const slot = (await svc.today(7, NOW)).slots[3];
+    expect(slot.done?.result).toEqual({ kind: 'AI', score: 2, max: 3 });
+  });
+
+  it('Speaking: a finished set shows the average of its questions', async () => {
+    const { svc } = service([done('SPEAKING', 30, 84, 'SPEAKING_SET')], [], {
+      recordings: [
+        { exerciseId: 30, overallScore: 8.4 },
+        { exerciseId: 31, overallScore: 6 },
+      ],
+    });
+    const slot = (await svc.today(7, NOW)).slots[2];
+    expect(slot.done?.result).toEqual({
+      kind: 'AVERAGE',
+      tasks: 2,
+      score: 7.2,
+    });
+  });
+
+  it('says nothing about a result it cannot find', async () => {
+    const { svc } = service([done('READING', 3, 100)]);
+    const slot = (await svc.today(7, NOW)).slots[1];
+    expect(slot.done?.result).toBeNull();
   });
 });

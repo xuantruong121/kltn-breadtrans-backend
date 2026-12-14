@@ -43,11 +43,14 @@ import {
 } from './recommendation.logic';
 import {
   dailyFrame,
+  markedResult,
+  quizResult,
   eventKey,
   setProgress,
   skillDays,
   type PartialItem,
   type TodayEvent,
+  type TodayResult,
 } from './today-frame.logic';
 import { PICTURE_SENTENCE } from '../writing/practice-writing-grading';
 import { loadWritingExerciseProgress } from '../writing/writing-exercise-progress';
@@ -191,6 +194,19 @@ export class LearningPathService {
       ...half.open,
     ]);
     const ranked = recommend(catalog.candidates, learner, { limit: 24 });
+    const results = new Map(
+      await Promise.all(
+        slots.flatMap((s) => {
+          const candidate = s.doneKey ? byKey.get(s.doneKey) : undefined;
+          if (!candidate) return [];
+          return [
+            this.doneResult(userId, candidate, half).then(
+              (result) => [s.skill, result] as const,
+            ),
+          ];
+        }),
+      ),
+    );
 
     return {
       dayKey,
@@ -209,7 +225,9 @@ export class LearningPathService {
                 : s.pick
                   ? this.view(s.pick, learner.saved)
                   : null,
-          done: s.done,
+          done: s.done
+            ? { ...s.done, result: results.get(s.skill) ?? null }
+            : null,
           doing: s.doing
             ? { answered: s.doing.answered, total: s.doing.total }
             : null,
@@ -231,6 +249,54 @@ export class LearningPathService {
     };
   }
 
+  /** What the learner got on a done item: right answers, or the AI's marks. */
+  private async doneResult(
+    userId: number,
+    item: Catalog['candidates'][number],
+    half: { scores: Map<string, number>; totals: Map<string, number> },
+  ): Promise<TodayResult | null> {
+    const key = contentKey(item);
+    if (item.type === 'SPEAKING_SET') {
+      return markedResult(
+        half.totals.get(key) ?? 0,
+        half.scores.get(key) ?? null,
+      );
+    }
+    if (item.skill !== 'WRITING') {
+      const latest = await this.prisma.submission.findFirst({
+        where: { userId, quizId: item.id },
+        select: { results: { select: { isCorrect: true } } },
+        orderBy: { submittedAt: 'desc' },
+      });
+      return quizResult(latest?.results ?? []);
+    }
+    const tasks = await this.prisma.question.findMany({
+      where: { quizId: item.id },
+      select: { id: true, content: true },
+      orderBy: [{ order: 'asc' }, { id: 'asc' }],
+    });
+    if (tasks.length === 0) return null;
+    const { latest, summary } = await loadWritingExerciseProgress(
+      this.prisma,
+      userId,
+      item.id,
+      tasks.map((t) => t.id),
+    );
+    const picture =
+      (tasks[0].content as { taskType?: unknown } | null)?.taskType ===
+      PICTURE_SENTENCE;
+    if (tasks.length > 1 && !picture) {
+      return markedResult(tasks.length, summary.percent);
+    }
+    // One task, or a picture that stands alone: the newest mark, on its scale.
+    const [newest] = [...latest.values()].sort(
+      (a, b) => b.submissionId - a.submissionId,
+    );
+    return newest
+      ? { kind: 'AI', score: newest.score, max: newest.maxScore }
+      : null;
+  }
+
   /**
    * The multi-part exercises touched today that are not finished, the newest
    * per skill: a speaking set with questions still to record, and a Writing
@@ -245,6 +311,7 @@ export class LearningPathService {
   ) {
     const open = new Set<string>();
     const scores = new Map<string, number>();
+    const totals = new Map<string, number>();
     const routes = new Map<string, string>();
     const doing: Partial<Record<PracticeSkill, PartialItem>> = {};
     const byKey = new Map(catalog.candidates.map((c) => [contentKey(c), c]));
@@ -276,6 +343,7 @@ export class LearningPathService {
         ids,
         recordings.filter((r) => ids.includes(r.exerciseId)),
       );
+      totals.set(key, progress.total);
       if (progress.percent !== null) scores.set(key, progress.percent);
       if (progress.nextId === null || progress.answered === 0) continue;
       open.add(key);
@@ -336,7 +404,7 @@ export class LearningPathService {
         total: summary.total,
       };
     }
-    return { open, scores, routes, doing };
+    return { open, scores, totals, routes, doing };
   }
 
   /**
