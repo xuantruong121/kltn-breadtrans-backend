@@ -85,6 +85,55 @@ describe('cleanWritingFullDraft', () => {
     expect(draft.dropped).toBe(3);
   });
 
+  it('keeps a "Viết câu" task only with a prompt and exactly two different cue words', () => {
+    const draft = cleanWritingFullDraft(
+      {
+        tasks: [
+          { prompt: 'Viết một câu.', keywords: ['meeting', 'tomorrow'] },
+          { prompt: 'Một từ.', keywords: ['meeting'] },
+          { prompt: 'Trùng từ.', keywords: ['boss', 'Boss'] },
+          { prompt: '', keywords: ['a', 'b'] },
+        ],
+      },
+      'SENTENCE',
+      5,
+    );
+    expect(draft.tasks).toEqual([
+      {
+        taskType: 'SENTENCE',
+        prompt: 'Viết một câu.',
+        keywords: ['meeting', 'tomorrow'],
+      },
+    ]);
+    expect(draft.dropped).toBe(3);
+  });
+
+  it('keeps a picture task only when it says what the photo must show', () => {
+    const draft = cleanWritingFullDraft(
+      {
+        tasks: [
+          {
+            prompt: 'Viết một câu về bức ảnh.',
+            keywords: ['man', 'laptop'],
+            imageBrief: 'a man typing on a laptop in an office',
+          },
+          { prompt: 'Thiếu mô tả ảnh.', keywords: ['cup', 'table'] },
+        ],
+      },
+      'PICTURE',
+      5,
+    );
+    expect(draft.tasks).toEqual([
+      {
+        taskType: 'PICTURE_SENTENCE',
+        prompt: 'Viết một câu về bức ảnh.',
+        keywords: ['man', 'laptop'],
+        imageBrief: 'a man typing on a laptop in an office',
+      },
+    ]);
+    expect(draft.dropped).toBe(1);
+  });
+
   it('reads no more tasks than were asked for, and survives a malformed answer', () => {
     const many = {
       tasks: Array.from({ length: 8 }, (_, i) => ({

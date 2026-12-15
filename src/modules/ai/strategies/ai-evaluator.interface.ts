@@ -316,7 +316,7 @@ export interface IAIEvaluator {
     brief?: string;
     topic: string;
     level: string;
-    kind: 'EMAIL' | 'TRANSLATION';
+    kind: 'EMAIL' | 'TRANSLATION' | 'SENTENCE' | 'PICTURE';
     count: number;
     avoid?: string[];
   }): Promise<unknown>;

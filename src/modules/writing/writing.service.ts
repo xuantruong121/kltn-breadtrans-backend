@@ -228,7 +228,7 @@ export class WritingService {
       throw new ServiceUnavailableException('AI trả về kết quả không hợp lệ');
     }
     const value = evaluation as Record<string, unknown>;
-    const score = Number(value.score);
+    const score = typeof value.score === 'number' ? value.score : NaN;
     const feedback = value.feedback;
     const suggestions = value.suggestions;
     if (

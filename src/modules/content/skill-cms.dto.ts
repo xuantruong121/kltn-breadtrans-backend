@@ -319,6 +319,12 @@ export class WritingQuestionDto {
   @IsString()
   explanation?: string;
 
+  /** Source, author and licence of a photo the AI draft found. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  imageCredit?: string;
+
   /** "Dịch câu": the English translations the check accepts (the review queue adds more). */
   @IsOptional()
   @IsArray()

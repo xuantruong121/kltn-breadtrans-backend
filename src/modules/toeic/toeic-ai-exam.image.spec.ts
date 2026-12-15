@@ -161,6 +161,48 @@ describe('exam images', () => {
     expect(group.questions[0].options).toEqual(saved.options);
   });
 
+  describe('findWritingTaskImage', () => {
+    const withCheck = (status = 'PASS') => {
+      const service = build(true);
+      service.ai.validateImageSemantic = jest
+        .fn()
+        .mockResolvedValue({ status });
+      return service;
+    };
+
+    it('returns the photo, what the check said and where it came from', async () => {
+      const service = withCheck('LOW_CONFIDENCE');
+
+      const result = await service.findWritingTaskImage('a woman at a desk', [
+        'woman',
+        'desk',
+      ]);
+
+      expect(result).toEqual({
+        url: 'https://r2.test/a.png',
+        check: 'LOW_CONFIDENCE',
+        credit: 'Tác giả · CC0 · https://example.test/a1',
+        assetId: 'OPENVERSE:a1',
+      });
+      expect(service.ai.validateImageSemantic).toHaveBeenCalledWith(
+        expect.objectContaining({
+          taskType: 'WRITING_PICTURE',
+          imageBrief: 'a woman at a desk',
+          context: 'Both must be visible: woman, desk',
+        }),
+      );
+    });
+
+    it('never offers a photo the admin already turned down', async () => {
+      const service = withCheck();
+
+      await expect(
+        service.findWritingTaskImage('a woman at a desk', [], ['OPENVERSE:a1']),
+      ).rejects.toThrow('Chưa tìm được ảnh phù hợp');
+      expect(service.imageSearch.download).not.toHaveBeenCalled();
+    });
+  });
+
   describe('fillMissingImages', () => {
     const fixture = () => {
       const service = build(true);

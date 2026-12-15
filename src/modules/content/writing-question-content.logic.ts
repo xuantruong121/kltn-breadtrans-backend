@@ -6,6 +6,7 @@ export type WritingQuestionInput = {
   taskType?: string;
   level?: string;
   imageUrl?: string;
+  imageCredit?: string;
   keywords?: string[];
   wordRange?: number[];
   sampleSentences?: string[];
@@ -22,6 +23,7 @@ export const WRITING_FORM_KEYS = [
   'taskType',
   'level',
   'imageUrl',
+  'imageCredit',
   'keywords',
   'requiredKeywords',
   'wordRange',
@@ -85,6 +87,11 @@ export function writingQuestionContent(
     : sameTask && isWordRange(before.wordRange)
       ? before.wordRange
       : null;
+  const imageUrl = dto.imageUrl?.trim();
+  // The credit belongs to one photo: a new photo does not keep the old one's.
+  const imageCredit =
+    dto.imageCredit?.trim() ||
+    (imageUrl && imageUrl === before.imageUrl ? before.imageCredit : undefined);
   return {
     ...kept,
     ...(translation
@@ -100,7 +107,8 @@ export function writingQuestionContent(
     prompt: dto.prompt.trim(),
     ...(taskType ? { taskType } : {}),
     ...(dto.level?.trim() ? { level: dto.level.trim() } : {}),
-    ...(dto.imageUrl?.trim() ? { imageUrl: dto.imageUrl.trim() } : {}),
+    ...(imageUrl ? { imageUrl } : {}),
+    ...(imageCredit ? { imageCredit } : {}),
     ...(keywords.length ? { keywords, requiredKeywords: keywords } : {}),
     ...(wordRange ? { wordRange } : {}),
     ...(sampleSentences.length ? { sampleSentences } : {}),

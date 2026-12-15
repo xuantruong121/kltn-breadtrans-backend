@@ -25,6 +25,7 @@ import { OpenverseImageSearchProvider } from './openverse-image-search.provider'
 import { ImageSearchProviderChain } from './image-search.provider-chain';
 import { WikimediaCommonsImageSearchProvider } from './wikimedia-commons-image-search.provider';
 import { SubscriptionModule } from '../subscription/subscription.module';
+import { WritingTaskImageController } from './writing-task-image.controller';
 
 @Module({
   imports: [
@@ -43,6 +44,7 @@ import { SubscriptionModule } from '../subscription/subscription.module';
     AdminToeicAssessmentController,
     ToeicAssessmentController,
     GenericExamController,
+    WritingTaskImageController,
   ],
   providers: [
     ToeicService,

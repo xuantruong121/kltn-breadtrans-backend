@@ -48,9 +48,22 @@ export const CRITERION_LABELS_VI: Record<string, string> = {
   naturalness: 'Tự nhiên',
 };
 
+/**
+ * The scale of the seeded keyword sentences. A "Viết câu" task written in the
+ * CMS has no rubric and no picture, and used to be graded as an e-mail.
+ */
+const KEYWORD_SENTENCE_RUBRIC = {
+  grammar: 4,
+  taskCompletion: 4,
+  naturalness: 2,
+};
+
 /** The authored rubric, or null when the task has none usable. */
 export function practiceRubric(content: unknown): PracticeCriterion[] | null {
-  const rubric = (content as { rubric?: unknown } | null)?.rubric;
+  const task = content as { rubric?: unknown; taskType?: unknown } | null;
+  const rubric =
+    task?.rubric ??
+    (task?.taskType === 'SENTENCE' ? KEYWORD_SENTENCE_RUBRIC : null);
   if (!rubric || typeof rubric !== 'object' || Array.isArray(rubric))
     return null;
   const entries = Object.entries(rubric as Record<string, unknown>).filter(
