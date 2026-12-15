@@ -33,7 +33,7 @@ describe('PayosWebhookController', () => {
     );
 
     await expect(controller.receive({})).resolves.toEqual({ success: true });
-    expect(plans.confirmPurchaseFromWebhook).toHaveBeenCalledWith(7, undefined);
+    expect(plans.confirmPurchaseFromWebhook).toHaveBeenCalledWith(7);
     expect(payos.markWebhookFulfilled).toHaveBeenCalledWith(91);
   });
 

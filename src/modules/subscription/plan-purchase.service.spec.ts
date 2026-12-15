@@ -175,6 +175,8 @@ describe('PlanPurchaseService', () => {
       data: expect.objectContaining({
         planPurchaseId: 31,
         transferCode: 'BTP00000031',
+        // SePay is gone: nothing matches a bank transfer by itself.
+        autoMatchUntil: null,
       }),
     });
     expect(result.payment.transferCode).toMatch(/^BTP[0-9]{8}$/);
@@ -240,6 +242,25 @@ describe('PlanPurchaseService', () => {
     };
 
     expect((service as any).isActivePaymentIntent(candidate)).toBe(true);
+  });
+
+  it('resumes a manual-transfer purchase by its payment window alone', () => {
+    const prisma = makePrisma();
+    const service = new PlanPurchaseService(
+      prisma as never,
+      new SubscriptionService(prisma as never),
+    );
+    const candidate = purchase() as any;
+    candidate.payment.transferCode = 'BTP00000031';
+    candidate.payment.autoMatchUntil = null;
+    candidate.payment.paymentIntentExpiresAt = new Date(
+      Date.now() + 10 * 60 * 1000,
+    );
+
+    expect((service as any).isActivePaymentIntent(candidate)).toBe(true);
+
+    candidate.payment.paymentIntentExpiresAt = new Date(Date.now() - 60 * 1000);
+    expect((service as any).isActivePaymentIntent(candidate)).toBe(false);
   });
 
   it('returns the existing logical purchase for a repeated idempotency key', async () => {
