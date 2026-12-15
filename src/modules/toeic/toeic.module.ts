@@ -9,6 +9,7 @@ import { AdminExamController } from './admin-exam.controller';
 import { SpeakingModule } from '../speaking/speaking.module';
 import { QuizModule } from '../quiz/quiz.module';
 import { ToeicAssessmentService } from './toeic-assessment.service';
+import { ToeicOverdueAttemptScheduler } from './toeic-overdue-attempt.scheduler';
 import {
   AdminToeicAssessmentController,
   ToeicAssessmentController,
@@ -50,6 +51,7 @@ import { WritingTaskImageController } from './writing-task-image.controller';
     ToeicService,
     AdminExamService,
     ToeicAssessmentService,
+    ToeicOverdueAttemptScheduler,
     GenericExamService,
     ExamWritingService,
     ToeicAiExamService,

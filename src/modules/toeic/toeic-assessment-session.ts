@@ -72,6 +72,40 @@ export function sectionCutoff(
   );
 }
 
+/**
+ * A section still marked in progress whose clock has run out, so nobody can
+ * still be answering it: Speaking and Writing past their cutoff, Listening &
+ * Reading once the child attempt's deadline has passed, whether the child was
+ * already finalized or not. The background sweep
+ * closes these; a section not opened yet or already done is never overdue.
+ */
+export function isSectionOverdue(section: SessionSection, now: Date): boolean {
+  if (section.status !== 'IN_PROGRESS') return false;
+  if (section.assessmentComponent.kind === 'LISTENING_READING') {
+    const child = section.toeicAttempt;
+    return (
+      (child?.status === 'IN_PROGRESS' || child?.status === 'SUBMITTED') &&
+      child.deadline !== null &&
+      child.deadline.getTime() <= now.getTime()
+    );
+  }
+  const cutoff = sectionCutoff(
+    section.assessmentComponent.kind,
+    section.startedAt,
+  );
+  return cutoff !== null && now.getTime() > cutoff.getTime();
+}
+
+/** When a section's own clock ends, or null while no clock runs for it. */
+export function sectionEndsAt(section: SessionSection): Date | null {
+  if (section.assessmentComponent.kind === 'LISTENING_READING')
+    return section.toeicAttempt?.deadline ?? null;
+  const seconds = COMPONENT_SECONDS[section.assessmentComponent.kind];
+  return seconds && section.startedAt
+    ? new Date(section.startedAt.getTime() + seconds * 1000)
+    : null;
+}
+
 export type TimedSection = {
   status: string;
   limitSeconds: number;

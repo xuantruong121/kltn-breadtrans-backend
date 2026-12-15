@@ -1,6 +1,7 @@
 import {
   attemptTimeSummary,
   canContinueSession,
+  isSectionOverdue,
   sectionCutoff,
   sessionDeadline,
   timedSections,
@@ -127,5 +128,51 @@ describe('the whole-exam clock', () => {
     );
     expect(sectionCutoff('LISTENING_READING', startedAt)).toBeNull();
     expect(sectionCutoff('WRITING', null)).toBeNull();
+  });
+});
+
+describe('a section left running past its clock', () => {
+  const at = (iso: string) => new Date(iso);
+
+  it('is overdue only after the 30 second grace on Speaking and Writing', () => {
+    expect(
+      isSectionOverdue(speaking('IN_PROGRESS'), at('2026-11-02T10:20:30Z')),
+    ).toBe(false);
+    expect(
+      isSectionOverdue(speaking('IN_PROGRESS'), at('2026-11-02T10:20:31Z')),
+    ).toBe(true);
+    expect(
+      isSectionOverdue(writing('IN_PROGRESS'), at('2026-11-02T11:00:30Z')),
+    ).toBe(false);
+    expect(
+      isSectionOverdue(writing('IN_PROGRESS'), at('2026-11-02T11:00:31Z')),
+    ).toBe(true);
+  });
+
+  it('is never overdue before it opens or after it is completed', () => {
+    const late = at('2026-11-05T00:00:00Z');
+    expect(isSectionOverdue(speaking('NOT_STARTED'), late)).toBe(false);
+    expect(isSectionOverdue(writing('COMPLETED'), late)).toBe(false);
+  });
+
+  it('follows the child attempt deadline on Listening & Reading', () => {
+    const deadline = at('2026-11-02T12:00:00Z');
+    const section = listening('IN_PROGRESS', 'IN_PROGRESS', deadline);
+    expect(isSectionOverdue(section, at('2026-11-02T11:59:59Z'))).toBe(false);
+    expect(isSectionOverdue(section, at('2026-11-02T12:00:00Z'))).toBe(true);
+  });
+
+  it('counts a Listening & Reading section whose child was already finalized', () => {
+    const deadline = at('2026-11-02T12:00:00Z');
+    const section = listening('IN_PROGRESS', 'SUBMITTED', deadline);
+    expect(isSectionOverdue(section, at('2026-11-02T12:00:01Z'))).toBe(true);
+    expect(isSectionOverdue(section, at('2026-11-02T11:00:00Z'))).toBe(false);
+  });
+
+  it('leaves a Listening & Reading section without a running child alone', () => {
+    const now = at('2026-11-05T00:00:00Z');
+    expect(
+      isSectionOverdue(listening('IN_PROGRESS', 'PENDING_START', null), now),
+    ).toBe(false);
   });
 });
