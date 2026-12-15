@@ -6,11 +6,16 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AiService } from '../ai/ai.service';
 import { UploadService } from '../upload/upload.service';
 import * as speakingConstants from './speaking.constants';
+import { refundGradingsForFailedSubmission } from './speaking-ai-quota-refund';
 import {
   SPEAKING_EVENTS_CHANNEL,
   SPEAKING_COMPLETED_EVENT,
   SPEAKING_FAILED_EVENT,
 } from './speaking.constants';
+
+jest.mock('./speaking-ai-quota-refund', () => ({
+  refundGradingsForFailedSubmission: jest.fn().mockResolvedValue(true),
+}));
 
 describe('SpeakingProcessorService (BullMQ Pipeline Phase 1)', () => {
   let service: SpeakingProcessorService;
@@ -292,6 +297,12 @@ describe('SpeakingProcessorService (BullMQ Pipeline Phase 1)', () => {
       SPEAKING_EVENTS_CHANNEL,
       expect.stringContaining(SPEAKING_FAILED_EVENT),
     );
+    // Never graded: the trial's paid-level Speaking grading is given back.
+    expect(refundGradingsForFailedSubmission).toHaveBeenCalledWith(
+      mockPrisma,
+      expect.anything(),
+      107,
+    );
   });
 
   it('5. Permanent error: Throws BullMQ UnrecoverableError and marks FAILED for corrupted audio bytes', async () => {
@@ -329,6 +340,11 @@ describe('SpeakingProcessorService (BullMQ Pipeline Phase 1)', () => {
       SPEAKING_EVENTS_CHANNEL,
       expect.stringContaining(SPEAKING_FAILED_EVENT),
     );
+    expect(refundGradingsForFailedSubmission).toHaveBeenCalledWith(
+      mockPrisma,
+      expect.anything(),
+      104,
+    );
   });
 
   it('6. Marks FAILED after reaching maximum retry attempts (attempt 4)', async () => {
@@ -361,6 +377,11 @@ describe('SpeakingProcessorService (BullMQ Pipeline Phase 1)', () => {
     expect(publishSpy).toHaveBeenCalledWith(
       SPEAKING_EVENTS_CHANNEL,
       expect.stringContaining(SPEAKING_FAILED_EVENT),
+    );
+    expect(refundGradingsForFailedSubmission).toHaveBeenCalledWith(
+      mockPrisma,
+      expect.anything(),
+      105,
     );
   });
 

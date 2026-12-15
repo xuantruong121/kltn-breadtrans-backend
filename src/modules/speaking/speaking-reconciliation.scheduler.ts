@@ -4,6 +4,7 @@ import { Queue } from 'bullmq';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SpeakingQueueService } from './speaking-queue.service';
+import { refundGradingsForFailedSubmission } from './speaking-ai-quota-refund';
 import {
   getSpeakingJobId,
   getSpeakingFeedbackJobId,
@@ -188,6 +189,11 @@ export class SpeakingReconciliationScheduler {
                   processedAt: new Date(),
                 },
               });
+              await refundGradingsForFailedSubmission(
+                this.prisma as never,
+                (await queue.client) as never,
+                sub.id,
+              );
             }
             continue;
           }

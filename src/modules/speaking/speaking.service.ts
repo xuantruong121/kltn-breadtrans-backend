@@ -962,6 +962,9 @@ export class SpeakingService {
     const count = await db.speakingSubmission.count({
       where: {
         userId,
+        // A recording that ended FAILED was never graded: the system's
+        // failure does not use up the learner's day.
+        status: { not: 'FAILED' },
         submittedAt: { gte: startOfDay },
         ...examFilter,
       },
