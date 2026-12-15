@@ -1,3 +1,4 @@
+import { ServiceUnavailableException } from '@nestjs/common';
 import {
   LESSON_COPY_RULE,
   VOCAB_WORD_RULE,
@@ -1253,5 +1254,20 @@ describe('GeminiEvaluatorStrategy dictation replacements (owner 2026-11-25)', ()
     expect(text).toMatch(/Write exactly 1 original English sentences/);
     expect(text).toContain('"avoid":["We eat dinner at six."]');
     expect(text).toMatch(/never repeat or closely reword any of them/);
+  });
+});
+
+describe('TOEIC explanation when the provider fails', () => {
+  it('fails the request instead of answering with an apology', async () => {
+    const strategy = new GeminiEvaluatorStrategy() as any;
+    strategy.hasKeys = () => true;
+    strategy.redis = undefined;
+    strategy.executeWithRotation = jest
+      .fn()
+      .mockRejectedValue(new Error('quota'));
+
+    await expect(
+      strategy.explainToeicError({ text: 'Q' }, 'A', 'B'),
+    ).rejects.toThrow(ServiceUnavailableException);
   });
 });

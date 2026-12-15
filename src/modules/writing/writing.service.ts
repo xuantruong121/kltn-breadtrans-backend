@@ -53,6 +53,7 @@ import {
 import {
   returnAiGrading,
   takeAiGrading,
+  withoutGrading,
 } from '../../common/guards/ai-rate-limit.guard';
 import { InjectRedis } from '@nestjs-modules/ioredis';
 import { MistakesService } from '../mistakes/mistakes.service';
@@ -1241,12 +1242,14 @@ Task: ${instructions}`
           'Lần nộp bài này đang được xử lý hoặc không hợp lệ',
         );
       }
-      return this.formatAssessmentResponse(
-        existing,
-        existingEvaluation,
-        existingMaxScore,
-        content.taskType,
-        await exerciseState(),
+      return withoutGrading(
+        this.formatAssessmentResponse(
+          existing,
+          existingEvaluation,
+          existingMaxScore,
+          content.taskType,
+          await exerciseState(),
+        ),
       );
     }
 
@@ -1657,7 +1660,7 @@ Task: ${instructions}`
         throw new ConflictException(
           'Lần nộp bài này đang được xử lý hoặc không hợp lệ',
         );
-      return respond(existing, previous, 0, chain);
+      return withoutGrading(respond(existing, previous, 0, chain));
     }
 
     const gate = revisionGate(chain, answer, revisionLimit);
@@ -1834,11 +1837,13 @@ Task: ${instructions}`
           'Lần nộp bài này đang được xử lý hoặc không hợp lệ',
         );
       }
-      return this.formatAssessmentResponse(
-        existing,
-        previous,
-        task.maxScore,
-        task.content.taskType,
+      return withoutGrading(
+        this.formatAssessmentResponse(
+          existing,
+          previous,
+          task.maxScore,
+          task.content.taskType,
+        ),
       );
     }
 

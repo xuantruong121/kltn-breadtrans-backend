@@ -1,4 +1,9 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  Optional,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import {
   LESSON_COPY_RULE,
   VOCAB_WORD_RULE,
@@ -982,7 +987,9 @@ Trả về JSON duy nhất: {"clarity":"Excellent|Good|Fair|Poor","feedback":"2-
     correctAnswer: string,
   ): Promise<string> {
     if (!this.hasKeys()) {
-      return 'Chức năng giải thích đang bảo trì. Vui lòng thử lại sau.';
+      throw new ServiceUnavailableException(
+        'Chức năng giải thích đang bảo trì. Vui lòng thử lại sau.',
+      );
     }
     const cacheKey = this.getCacheKey(
       'toeic_explain',
@@ -1014,7 +1021,11 @@ Trả về JSON duy nhất: {"clarity":"Excellent|Good|Fair|Poor","feedback":"2-
           `Error explaining TOEIC error: ${error.message}`,
           error.stack,
         );
-        return 'Xin lỗi, tôi không thể giải thích câu hỏi này lúc này.';
+        // Thrown, not returned: an apology would be cached for a day and
+        // would keep the learner's AI grading (owner 2026-12-15).
+        throw new ServiceUnavailableException(
+          'Chưa giải thích được câu hỏi này lúc này. Vui lòng thử lại sau.',
+        );
       }
     });
   }

@@ -71,6 +71,18 @@ export async function returnAiGrading(redis: Redis, key: string) {
   await redis.decr(key);
 }
 
+/** Put on a handler result that needed no AI: the guard's grading goes back. */
+export const AI_GRADING_UNUSED = Symbol('ai-grading-unused');
+
+/** Marks an earlier grade sent again. The type stays T: the mark is not data. */
+export const withoutGrading = <T extends object>(result: T): T =>
+  Object.assign(result, { [AI_GRADING_UNUSED]: true });
+
+/** A request the guard took a grading for; see AiGradingRefundInterceptor. */
+export interface AiGradedRequest {
+  giveBackAiGrading?: () => Promise<void>;
+}
+
 /**
  * AI gradings per learner per day (Speaking and Writing answers, revisions,
  * AI explanations). The number is the learner's plan's (plan-limits.ts: Free
@@ -105,7 +117,11 @@ export class AiRateLimitGuard implements CanActivate {
     const planCode: PlanCode =
       (await this.subscriptions?.planCodeFor(user.id)) ?? 'FREE';
     // Atomic INCR trên Redis (O(1), TOCTOU-free)
-    const { limit, count } = await takeAiGrading(this.redis, user.id, planCode);
+    const { key, limit, count } = await takeAiGrading(
+      this.redis,
+      user.id,
+      planCode,
+    );
 
     const res = http.getResponse<Response>();
     if (res && typeof res.setHeader === 'function') {
@@ -114,6 +130,8 @@ export class AiRateLimitGuard implements CanActivate {
     }
 
     if (count > limit) throw aiQuotaExhausted(planCode, limit, count);
+    (req as AiGradedRequest).giveBackAiGrading = () =>
+      returnAiGrading(this.redis, key);
 
     return true;
   }

@@ -114,6 +114,40 @@ describe('AiRateLimitGuard', () => {
     expect(subscriptions.planCodeFor).not.toHaveBeenCalled();
   });
 
+  it('leaves the request a way to give a taken grading back', async () => {
+    const { guard, context, redis } = setup({ used: 1 });
+    const decr = jest.fn();
+    Object.assign(redis, { decr });
+    const request = context.switchToHttp().getRequest();
+    context.switchToHttp = () => ({
+      getRequest: () => request,
+      getResponse: () => ({ setHeader: jest.fn() }),
+    });
+
+    await guard.canActivate(context);
+    await request.giveBackAiGrading();
+
+    expect(decr).toHaveBeenCalledWith(redis.incr.mock.calls[0][0]);
+  });
+
+  it('leaves nothing to give back when the day is used up or for an admin', async () => {
+    for (const options of [
+      { used: 11 },
+      { used: 1, user: { id: 1, role: 'ADMIN' } },
+    ]) {
+      const { guard, context } = setup(options);
+      const request = context.switchToHttp().getRequest();
+      context.switchToHttp = () => ({
+        getRequest: () => request,
+        getResponse: () => ({ setHeader: jest.fn() }),
+      });
+
+      await status(guard.canActivate(context));
+
+      expect(request.giveBackAiGrading).toBeUndefined();
+    }
+  });
+
   it('refuses a request that is not signed in', async () => {
     const { guard, context, redis } = setup({ used: 1, user: null });
     await expect(guard.canActivate(context)).rejects.toThrow(

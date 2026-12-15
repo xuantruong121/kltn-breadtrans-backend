@@ -61,9 +61,15 @@ describe('SpeakingController - Security & AI Quota', () => {
       expect(Reflect.getMetadata(GUARDS_METADATA, handler)).not.toContain(
         AiRateLimitGuard,
       );
+  });
+
+  it('the sample voice takes no AI grading, only a per-minute limit (owner 2026-12-15)', () => {
     expect(
-      Reflect.getMetadata(GUARDS_METADATA, controller.generateTts),
-    ).toContain(AiRateLimitGuard);
+      Reflect.getMetadata(GUARDS_METADATA, controller.generateTts) ?? [],
+    ).not.toContain(AiRateLimitGuard);
+    expect(
+      Reflect.getMetadata('THROTTLER:LIMITdefault', controller.generateTts),
+    ).toBe(30);
   });
 
   it('submitPart3To5 delegates to speakingService.evaluateSpeakingPart3To5', async () => {

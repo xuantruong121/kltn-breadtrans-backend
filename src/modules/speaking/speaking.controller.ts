@@ -17,6 +17,7 @@ import {
   HttpStatus,
   Res,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
@@ -286,7 +287,9 @@ export class SpeakingController {
   }
 
   @Post('tts')
-  @UseGuards(AiRateLimitGuard)
+  // A sample voice is not a grading: no daily AI allowance, only a per-minute
+  // limit against bursts (owner 2026-12-15).
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @ApiOperation({
     summary: 'Tạo giọng đọc mẫu chuẩn Neural TTS (US/UK)',
     description:

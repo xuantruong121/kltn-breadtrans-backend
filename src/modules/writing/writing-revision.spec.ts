@@ -1,3 +1,4 @@
+import { AI_GRADING_UNUSED } from '../../common/guards/ai-rate-limit.guard';
 import {
   BadRequestException,
   ConflictException,
@@ -311,6 +312,31 @@ describe('WritingService.reviseWriting', () => {
     expect(prisma.submission.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 1, userId: 10 } }),
     );
+    expect(ai.generateStructuredJson).not.toHaveBeenCalled();
+  });
+
+  it('marks a revision sent again as taking no new grading', async () => {
+    const { service, prisma, ai } = setup();
+    prisma.submission.findFirst.mockResolvedValue(source());
+    prisma.submission.findMany.mockResolvedValue([
+      chainRow(1, 'She ask.', '2026-11-11T01:00:00Z'),
+      chainRow(2, 'She asks.', '2026-11-11T02:00:00Z'),
+    ]);
+    prisma.submission.findUnique.mockResolvedValue({
+      ...chainRow(2, 'She asks.', '2026-11-11T02:00:00Z'),
+      score: 8,
+      revisionOfId: 1,
+    });
+
+    const out = await service.reviseWriting(
+      1,
+      10,
+      'She asks.',
+      undefined,
+      '44444444-4444-4444-8444-444444444444',
+    );
+
+    expect(AI_GRADING_UNUSED in out).toBe(true);
     expect(ai.generateStructuredJson).not.toHaveBeenCalled();
   });
 
