@@ -761,6 +761,7 @@ describe('SkillCmsService', () => {
           title: 'Prompt',
           targetText: 'Hello.',
           taskType: 'READ_ALOUD',
+          audioUrl: 'catalog/speaking/reference/1.r1.mp3',
         },
       ],
     };
