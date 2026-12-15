@@ -61,6 +61,21 @@ describe('AdminService learner tracking composition', () => {
     });
   });
 
+  it('tells the page when the learner is an anonymized shell', async () => {
+    const prisma = emptyTrackingPrisma();
+    const at = new Date('2026-12-15T09:00:00.000Z');
+    prisma.user.findUnique.mockResolvedValue(
+      learner({ email: 'deleted-31-1@deleted.invalid', anonymizedAt: at }),
+    );
+
+    const shell = await createService(prisma).getLearnerLearningTracking(7);
+    expect(shell.learner.anonymizedAt).toEqual(at);
+
+    prisma.user.findUnique.mockResolvedValue(learner({ anonymizedAt: null }));
+    const normal = await createService(prisma).getLearnerLearningTracking(7);
+    expect(normal.learner.anonymizedAt).toBeNull();
+  });
+
   it('keeps course completion semantics and maps Speaking dimensions without Prosody', async () => {
     const prisma = emptyTrackingPrisma();
     prisma.user.findUnique.mockResolvedValue(
