@@ -124,6 +124,34 @@ describe('Writing Part 2/3 durable lifecycle', () => {
     expect(events.emit).not.toHaveBeenCalled();
   });
 
+  it.each([null, '', '3', true])(
+    'refuses a score that is not a number (%p) and stores nothing',
+    async (score) => {
+      ai.evaluateWritingPart2.mockResolvedValueOnce({
+        score,
+        feedback: 'Tốt',
+        suggestions: [],
+      });
+      const service = new WritingService(
+        prisma as any,
+        ai as any,
+        undefined,
+        events as any,
+      );
+
+      await expect(
+        service.submitWritingPart2(
+          quiz.id,
+          7,
+          'My response',
+          undefined,
+          '33333333-3333-4333-8333-333333333333',
+        ),
+      ).rejects.toThrow('AI trả về kết quả đánh giá không hợp lệ');
+      expect(submissionCreate).not.toHaveBeenCalled();
+    },
+  );
+
   it('returns the existing assessment for the same client attempt', async () => {
     submissionFindUnique.mockResolvedValueOnce({
       id: 700,
