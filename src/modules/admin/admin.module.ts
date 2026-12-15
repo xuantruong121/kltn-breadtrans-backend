@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AdminController } from './admin.controller';
+import { AdminAuditController } from './admin-audit.controller';
+import { AdminAuditService } from './admin-audit.service';
 import { AdminService } from './admin.service';
 import { AdminDictionaryService } from './admin-dictionary.service';
 import { RetentionMetricsService } from './retention-metrics.service';
@@ -12,12 +14,14 @@ import { VocabModule } from '../vocab/vocab.module';
 
 @Module({
   imports: [PrismaModule, UploadModule, AuthModule, AccountModule, VocabModule],
-  controllers: [AdminController],
+  controllers: [AdminController, AdminAuditController],
   providers: [
     AdminService,
     AdminDictionaryService,
     RetentionMetricsService,
     AiReviewCostsService,
+    AdminAuditService,
   ],
+  exports: [AdminAuditService],
 })
 export class AdminModule {}

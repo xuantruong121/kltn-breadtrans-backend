@@ -2,6 +2,7 @@ import { Module, NestModule, MiddlewareConsumer } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { AiGradingRefundInterceptor } from './common/interceptors/ai-grading-refund.interceptor';
+import { AdminAuditInterceptor } from './common/interceptors/admin-audit.interceptor';
 import { AppController } from './app.controller';
 import { HealthController } from './health.controller';
 import { AppService } from './app.service';
@@ -105,6 +106,11 @@ import { SuggestionModule } from './modules/suggestion/suggestion.module';
     {
       provide: APP_INTERCEPTOR,
       useClass: AiGradingRefundInterceptor,
+    },
+    // Logs admin writes. Same reason: in the module so the harness app has it.
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: AdminAuditInterceptor,
     },
   ],
 })
