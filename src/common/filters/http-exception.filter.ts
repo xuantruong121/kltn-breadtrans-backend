@@ -67,7 +67,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
         : tooLarge
           ? HttpStatus.PAYLOAD_TOO_LARGE
           : (dbClientError?.status ?? HttpStatus.INTERNAL_SERVER_ERROR);
-    const requestId = randomUUID();
+    // The admin audit interceptor may have set one, so an admin can find the
+    // audit row of a failed action by the id in the error.
+    const requestId =
+      (request as { requestId?: string }).requestId ?? randomUUID();
 
     let message = 'Internal server error';
     let errorDetails: any = null;

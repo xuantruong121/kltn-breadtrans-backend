@@ -9,6 +9,7 @@ import {
 import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
 import { Role } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import { from, Observable, throwError } from 'rxjs';
 import { catchError, mergeMap } from 'rxjs/operators';
 
@@ -28,6 +29,7 @@ interface AuditedRequest {
   query?: Record<string, unknown>;
   body?: unknown;
   ip?: string;
+  requestId?: string;
   headers?: Record<string, string | string[] | undefined>;
 }
 
@@ -66,23 +68,33 @@ export class AdminAuditInterceptor implements NestInterceptor {
     ]);
     if (!WRITE_METHODS.has(method) && !isView) return next.handle();
 
+    // Kept on the request so the error filter answers with the same id.
+    const requestId = this.requestIdFor(request);
+    request.requestId = requestId;
+
     const successStatus =
       (Reflect.getMetadata(HTTP_CODE_METADATA, context.getHandler()) as
         number | undefined) ?? (method === 'POST' ? 201 : 200);
 
     return next.handle().pipe(
       mergeMap((value) =>
-        from(this.write(request, user, method, successStatus)).pipe(
+        from(this.write(request, user, method, successStatus, requestId)).pipe(
           mergeMap(() => [value]),
         ),
       ),
       catchError((error: unknown) => {
         const status = error instanceof HttpException ? error.getStatus() : 500;
-        return from(this.write(request, user, method, status)).pipe(
+        return from(this.write(request, user, method, status, requestId)).pipe(
           mergeMap(() => throwError(() => error)),
         );
       }),
     );
+  }
+
+  /** The caller's id when it is a short plain token, else a new one. */
+  private requestIdFor(request: AuditedRequest) {
+    const sent = header(request, 'x-request-id');
+    return sent && /^[\w.-]{1,64}$/.test(sent) ? sent : randomUUID();
   }
 
   /** Roles metadata holds ADMIN and not STUDENT: the same data RolesGuard reads. */
@@ -101,6 +113,7 @@ export class AdminAuditInterceptor implements NestInterceptor {
     user: NonNullable<AuditedRequest['user']>,
     method: string,
     status: number,
+    requestId: string,
   ) {
     try {
       const query = request.query ?? {};
@@ -119,7 +132,7 @@ export class AdminAuditInterceptor implements NestInterceptor {
         status,
         ip: request.ip,
         userAgent: header(request, 'user-agent'),
-        requestId: header(request, 'x-request-id'),
+        requestId,
       });
     } catch (error) {
       this.logger.error(

@@ -7,13 +7,17 @@ import {
 import { Prisma } from '@prisma/client';
 import { HttpExceptionFilter } from './http-exception.filter';
 
-function run(exception: unknown) {
+function run(exception: unknown, requestFields: Record<string, unknown> = {}) {
   const json = jest.fn();
   const response = { status: jest.fn(() => ({ json })) };
   const host = {
     switchToHttp: () => ({
       getResponse: () => response,
-      getRequest: () => ({ method: 'POST', url: '/speaking/1/submit' }),
+      getRequest: () => ({
+        method: 'POST',
+        url: '/speaking/1/submit',
+        ...requestFields,
+      }),
     }),
   };
   new HttpExceptionFilter().catch(exception, host as never);
@@ -39,6 +43,19 @@ describe('HttpExceptionFilter', () => {
       expect(String(body.message)).not.toMatch(/User|email|constraint/i);
     },
   );
+
+  it('answers with the request id an earlier step gave the request', () => {
+    const body = run(new HttpException('x', 400), {
+      requestId: 'req-from-audit',
+    });
+    expect(body.requestId).toBe('req-from-audit');
+  });
+
+  it('makes its own request id when none was set', () => {
+    expect(run(new HttpException('x', 400)).requestId).toMatch(
+      /^[0-9a-f-]{36}$/,
+    );
+  });
 
   it('any other database error stays a 500', () => {
     expect(run(prismaError('P2034'))).toMatchObject({ statusCode: 500 });
