@@ -220,6 +220,26 @@ describe('AdminAuditInterceptor', () => {
     spy.mockRestore();
   });
 
+  it('hands the request id to the error filter through the request', async () => {
+    const req = request();
+    await run(context(AdminOnlyController, 'create', req));
+    expect(record.mock.calls[0][0].requestId).toBe('req-1');
+    expect(req.requestId).toBe('req-1');
+  });
+
+  it('makes a request id when the caller sent none or an odd one', async () => {
+    for (const odd of [undefined, 'has spaces and <tags>', 'x'.repeat(80)]) {
+      record.mockClear();
+      const req = request({
+        headers: { 'user-agent': 'jest', 'x-request-id': odd },
+      });
+      await run(context(AdminOnlyController, 'create', req));
+      const id = record.mock.calls[0][0].requestId as string;
+      expect(id).toMatch(/^[0-9a-f-]{36}$/);
+      expect(req.requestId).toBe(id);
+    }
+  });
+
   it('falls back to the URL path when the route has no pattern', async () => {
     await run(
       context(

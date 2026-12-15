@@ -25,6 +25,7 @@ type Row = {
   body: any;
   status: number;
   ip: string | null;
+  requestId: string | null;
 };
 
 async function rows(token: string, query: string) {
@@ -100,6 +101,17 @@ async function main() {
     'the refused request is logged with 400',
     !!badRow,
     `total=${afterBad.data.total}`,
+  );
+  const errorId = (bad.data as { requestId?: string } | null)?.requestId;
+  check(
+    'the error answer carries the id of its audit row',
+    !!errorId && badRow?.requestId === errorId,
+    `error=${errorId} row=${badRow?.requestId}`,
+  );
+  check(
+    'a successful row has a request id too',
+    /^[0-9a-f-]{36}$/.test(row?.requestId ?? ''),
+    `${row?.requestId}`,
   );
 
   // 3. a learner on an admin route: 403 and no row
