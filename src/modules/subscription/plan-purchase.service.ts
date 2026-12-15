@@ -64,6 +64,13 @@ export type StaleSweepResult = {
   failed: number;
 };
 
+export type EarlyCheckResult = {
+  paid: number;
+  review: number;
+  still: number;
+  failed: number;
+};
+
 @Injectable()
 export class PlanPurchaseService {
   private readonly logger = new Logger(PlanPurchaseService.name);
@@ -944,6 +951,15 @@ export class PlanPurchaseService {
   private readonly staleGraceMs =
     Number(process.env.PAYMENT_STALE_GRACE_MINUTES || 10) * 60 * 1000;
 
+  // An order is first asked about after this long: the webhook normally
+  // arrives within seconds, so a younger order is not worth a PayOS call.
+  private readonly earlyCheckAfterMs =
+    Number(process.env.PAYMENT_EARLY_CHECK_AFTER_MINUTES || 2) * 60 * 1000;
+
+  // The open payment page already asks PayOS every few seconds; an order it
+  // asked about within this time is skipped.
+  private readonly earlyCheckRecentMs = 60 * 1000;
+
   private isActivePaymentIntent(purchase: PurchaseWithDetails): boolean {
     const payment = purchase.payment;
     const now = Date.now();
@@ -1069,6 +1085,84 @@ export class PlanPurchaseService {
         result.failed += 1;
         this.logger.warn(
           `stale_purchase_sweep_failed purchaseId=${purchase.id}: ${error instanceof Error ? error.message : 'unknown error'}`,
+        );
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Asks PayOS about orders still inside their payment window, so a learner
+   * who paid and closed the page gets the plan within one sweep even when the
+   * webhook never arrived. Without this the order waited for the window and
+   * its grace (about 25 minutes) before the sweep above looked at it.
+   *
+   * Read-only for an order that is not paid: nothing is cancelled or closed
+   * here, that stays with expireStalePurchases. A paid order goes through the
+   * same synchronize as the learner's status check (confirmed, or held for an
+   * admin). An order checked in the last minute, by the open payment page, is
+   * left out.
+   */
+  async confirmPaidEarly(now = new Date()): Promise<EarlyCheckResult> {
+    const result: EarlyCheckResult = {
+      paid: 0,
+      review: 0,
+      still: 0,
+      failed: 0,
+    };
+    if (!this.payos?.isEnabled()) return result;
+    const open = await this.prisma.planPurchase.findMany({
+      where: {
+        status: PlanPurchaseStatus.PENDING_PAYMENT,
+        payment: {
+          status: PlanPaymentStatus.PENDING,
+          // Past the grace it is expireStalePurchases' to settle.
+          paymentIntentExpiresAt: {
+            gte: new Date(now.getTime() - this.staleGraceMs),
+          },
+          payosIntent: {
+            status: {
+              in: [
+                PayOSPaymentIntentStatus.PENDING,
+                PayOSPaymentIntentStatus.PROCESSING,
+              ],
+            },
+            createdAt: {
+              lt: new Date(now.getTime() - this.earlyCheckAfterMs),
+            },
+            OR: [
+              { lastSyncedAt: null },
+              {
+                lastSyncedAt: {
+                  lt: new Date(now.getTime() - this.earlyCheckRecentMs),
+                },
+              },
+            ],
+          },
+        },
+      },
+      select: {
+        id: true,
+        payment: { select: { payosIntent: { select: { orderCode: true } } } },
+      },
+      orderBy: { id: 'asc' },
+      take: 50,
+    });
+    for (const purchase of open) {
+      const orderCode = purchase.payment?.payosIntent?.orderCode;
+      if (orderCode === undefined || orderCode === null) continue;
+      try {
+        const synced = await this.payos.synchronize(Number(orderCode));
+        if (synced.status === PayOSPaymentIntentStatus.PAID) {
+          if (await this.heldForReview(purchase.id)) result.review += 1;
+          else result.paid += 1;
+        } else {
+          result.still += 1;
+        }
+      } catch (error) {
+        result.failed += 1;
+        this.logger.warn(
+          `early_paid_check_failed purchaseId=${purchase.id}: ${error instanceof Error ? error.message : 'unknown error'}`,
         );
       }
     }
