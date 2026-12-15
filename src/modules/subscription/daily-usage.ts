@@ -5,8 +5,8 @@
  *
  * The counters are the ones the limits themselves keep: AiRateLimitGuard's
  * ai_quota (Speaking and Writing gradings) and the tutor's tutor_quota, per
- * Vietnam day. The guard counts a refused request too, so "used" is capped at
- * the limit. A learner day starts at 00:01 (getLearnerDayKey).
+ * Vietnam day. A refused request is given back, but "used" stays capped at the
+ * limit in case a counter reads above it. A learner day starts at 00:01 (getLearnerDayKey).
  */
 import { getLearnerDayStart } from '../../common/time/business-time.util';
 import { planLimits, type PlanCode } from './plan-limits';

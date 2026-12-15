@@ -270,7 +270,7 @@ describe('WritingService.reviseWriting', () => {
     }),
   };
 
-  function setup(plan: 'FREE' | 'PLUS' | 'PRO' = 'PLUS') {
+  function setup(plan: 'FREE' | 'PLUS' | 'PRO' = 'PLUS', redis?: object) {
     const tx = {
       $queryRaw: jest.fn().mockResolvedValue([]),
       submission: {
@@ -298,6 +298,7 @@ describe('WritingService.reviseWriting', () => {
       events as any,
       undefined,
       subscriptions as any,
+      redis as any,
     );
     return { service, prisma, tx, ai, events, subscriptions };
   }
@@ -312,6 +313,61 @@ describe('WritingService.reviseWriting', () => {
       expect.objectContaining({ where: { id: 1, userId: 10 } }),
     );
     expect(ai.generateStructuredJson).not.toHaveBeenCalled();
+  });
+
+  it('takes nothing for a revision sent again, even with none left', async () => {
+    const redis = {
+      incr: jest.fn().mockResolvedValue(11),
+      expire: jest.fn(),
+      decr: jest.fn(),
+      set: jest.fn().mockResolvedValue('OK'),
+      del: jest.fn(),
+    };
+    const { service, prisma, ai } = setup('PLUS', redis);
+    prisma.submission.findFirst.mockResolvedValue(source());
+    prisma.submission.findMany.mockResolvedValue([
+      chainRow(1, 'She ask.', '2026-11-11T01:00:00Z'),
+      chainRow(2, 'She asks.', '2026-11-11T02:00:00Z'),
+    ]);
+    prisma.submission.findUnique.mockResolvedValue({
+      ...chainRow(2, 'She asks.', '2026-11-11T02:00:00Z'),
+      score: 8,
+      revisionOfId: 1,
+    });
+
+    const out = await service.reviseWriting(
+      1,
+      10,
+      'She asks.',
+      undefined,
+      '44444444-4444-4444-8444-444444444444',
+    );
+
+    expect(out.submissionId).toBe(2);
+    expect(redis.incr).not.toHaveBeenCalled();
+    expect(ai.generateStructuredJson).not.toHaveBeenCalled();
+  });
+
+  it('takes one grading for a revision that is graded, and keeps it', async () => {
+    const redis = {
+      incr: jest.fn().mockResolvedValue(2),
+      expire: jest.fn(),
+      decr: jest.fn(),
+      set: jest.fn().mockResolvedValue('OK'),
+      del: jest.fn(),
+    };
+    const { service, prisma, tx } = setup('PLUS', redis);
+    prisma.submission.findFirst.mockResolvedValue(source());
+    prisma.submission.findMany.mockResolvedValue([
+      chainRow(1, 'She ask for a refund.', '2026-11-11T01:00:00Z'),
+    ]);
+    tx.submission.create.mockResolvedValue({ id: 4 });
+
+    await service.reviseWriting(1, 10, 'She asks for a refund.');
+
+    expect(redis.incr).toHaveBeenCalledTimes(1);
+    expect(redis.decr).not.toHaveBeenCalled();
+    expect(redis.del).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a third revision without calling the grader', async () => {

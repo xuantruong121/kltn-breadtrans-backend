@@ -1966,6 +1966,15 @@ export class SkillCmsService {
     ].filter((value): value is string => Boolean(value));
     if (set.scope === 'EXAM_INTERNAL') {
       errors.push(...toeicSpeakingContractErrors(set));
+    } else {
+      // Practice plays "Nghe mẫu"; the British clip is derived from the same
+      // audioUrl, so one field answers for both accents. Exam sets are left
+      // out: their room plays any clip, a sample reading would give the answer.
+      errors.push(
+        ...set.exercises
+          .filter((exercise) => !exercise.audioUrl?.trim())
+          .map((exercise) => `Câu #${exercise.id}: chưa có audio mẫu.`),
+      );
     }
     return {
       valid: errors.length === 0,

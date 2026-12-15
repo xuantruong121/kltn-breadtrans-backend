@@ -1,6 +1,7 @@
 import { Module, NestModule, MiddlewareConsumer } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
+import { AiGradingRefundInterceptor } from './common/interceptors/ai-grading-refund.interceptor';
 import { AppController } from './app.controller';
 import { HealthController } from './health.controller';
 import { AppService } from './app.service';
@@ -99,6 +100,11 @@ import { SuggestionModule } from './modules/suggestion/suggestion.module';
     {
       provide: APP_GUARD,
       useClass: ThrottlerGuard,
+    },
+    // In the module, not main.ts, so every way of starting the app has it.
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: AiGradingRefundInterceptor,
     },
   ],
 })

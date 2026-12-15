@@ -61,9 +61,15 @@ describe('SpeakingController - Security & AI Quota', () => {
       expect(Reflect.getMetadata(GUARDS_METADATA, handler)).not.toContain(
         AiRateLimitGuard,
       );
+  });
+
+  it('the sample voice takes no AI grading, only a per-minute limit (owner 2026-12-15)', () => {
     expect(
-      Reflect.getMetadata(GUARDS_METADATA, controller.generateTts),
-    ).toContain(AiRateLimitGuard);
+      Reflect.getMetadata(GUARDS_METADATA, controller.generateTts) ?? [],
+    ).not.toContain(AiRateLimitGuard);
+    expect(
+      Reflect.getMetadata('THROTTLER:LIMITdefault', controller.generateTts),
+    ).toBe(30);
   });
 
   it('submitPart3To5 delegates to speakingService.evaluateSpeakingPart3To5', async () => {
@@ -111,12 +117,14 @@ describe('AiRateLimitGuard on Speaking Endpoints', () => {
   let mockRedis: {
     incr: jest.Mock;
     expire: jest.Mock;
+    decr: jest.Mock;
   };
 
   beforeEach(() => {
     mockRedis = {
       incr: jest.fn(),
       expire: jest.fn(),
+      decr: jest.fn(),
     };
     guard = new AiRateLimitGuard(mockRedis as any);
   });
@@ -156,6 +164,8 @@ describe('AiRateLimitGuard on Speaking Endpoints', () => {
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
+    // Each refused request puts the count back.
+    expect(mockRedis.decr).toHaveBeenCalledTimes(2);
   });
 
   it('ADMIN bypasses quota counter', async () => {

@@ -12,6 +12,7 @@ describe('AiRateLimitGuard', () => {
     const redis = {
       incr: jest.fn().mockResolvedValue(options.used),
       expire: jest.fn(),
+      decr: jest.fn(),
     };
     const subscriptions = {
       planCodeFor: jest.fn().mockResolvedValue(options.plan ?? 'FREE'),
@@ -112,6 +113,53 @@ describe('AiRateLimitGuard', () => {
     expect(await guard.canActivate(context)).toBe(true);
     expect(redis.incr).not.toHaveBeenCalled();
     expect(subscriptions.planCodeFor).not.toHaveBeenCalled();
+  });
+
+  it('puts the count back when it refuses a request, and only then', async () => {
+    const over = setup({ used: 11 });
+    await status(over.guard.canActivate(over.context));
+    expect(over.redis.decr).toHaveBeenCalledTimes(1);
+    expect(over.redis.decr).toHaveBeenCalledWith(
+      over.redis.incr.mock.calls[0][0],
+    );
+
+    const within = setup({ used: 10 });
+    await within.guard.canActivate(within.context);
+    expect(within.redis.decr).not.toHaveBeenCalled();
+  });
+
+  it('leaves the request a way to give a taken grading back', async () => {
+    const { guard, context, redis } = setup({ used: 1 });
+    const decr = jest.fn();
+    Object.assign(redis, { decr });
+    const request = context.switchToHttp().getRequest();
+    context.switchToHttp = () => ({
+      getRequest: () => request,
+      getResponse: () => ({ setHeader: jest.fn() }),
+    });
+
+    await guard.canActivate(context);
+    await request.giveBackAiGrading();
+
+    expect(decr).toHaveBeenCalledWith(redis.incr.mock.calls[0][0]);
+  });
+
+  it('leaves nothing to give back when the day is used up or for an admin', async () => {
+    for (const options of [
+      { used: 11 },
+      { used: 1, user: { id: 1, role: 'ADMIN' } },
+    ]) {
+      const { guard, context } = setup(options);
+      const request = context.switchToHttp().getRequest();
+      context.switchToHttp = () => ({
+        getRequest: () => request,
+        getResponse: () => ({ setHeader: jest.fn() }),
+      });
+
+      await status(guard.canActivate(context));
+
+      expect(request.giveBackAiGrading).toBeUndefined();
+    }
   });
 
   it('refuses a request that is not signed in', async () => {

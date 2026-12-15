@@ -24,4 +24,18 @@ describe('WritingController', () => {
   it('should be defined', () => {
     expect(controller).toBeDefined();
   });
+
+  it('leaves the daily AI grading of the four writing routes to the service', () => {
+    // The service takes it after it knows the answer is not an earlier one.
+    for (const handler of [
+      controller.submitWriting,
+      controller.reviseWriting,
+      controller.submitWritingPart2,
+      controller.submitWritingPart3,
+    ]) {
+      const guards = Reflect.getMetadata('__guards__', handler) ?? [];
+      expect(guards).toContain(JwtAuthGuard);
+      expect(guards).not.toContain(AiRateLimitGuard);
+    }
+  });
 });
