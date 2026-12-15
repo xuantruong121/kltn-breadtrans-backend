@@ -71,13 +71,6 @@ export async function returnAiGrading(redis: Redis, key: string) {
   await redis.decr(key);
 }
 
-/** Put on a handler result that needed no AI: the guard's grading goes back. */
-export const AI_GRADING_UNUSED = Symbol('ai-grading-unused');
-
-/** Marks an earlier grade sent again. The type stays T: the mark is not data. */
-export const withoutGrading = <T extends object>(result: T): T =>
-  Object.assign(result, { [AI_GRADING_UNUSED]: true });
-
 /** A request the guard took a grading for; see AiGradingRefundInterceptor. */
 export interface AiGradedRequest {
   giveBackAiGrading?: () => Promise<void>;

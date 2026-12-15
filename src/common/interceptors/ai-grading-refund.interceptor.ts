@@ -8,27 +8,13 @@ import {
 import { from, Observable, throwError } from 'rxjs';
 import { catchError, mergeMap } from 'rxjs/operators';
 
-import {
-  AI_GRADING_UNUSED,
-  type AiGradedRequest,
-} from '../guards/ai-rate-limit.guard';
-
-const isReusedGrade = (value: unknown) =>
-  typeof value === 'object' && value !== null && AI_GRADING_UNUSED in value;
-
-/** TransformInterceptor's `{ statusCode, message, data }` wrapper. */
-const dataOf = (value: unknown) =>
-  typeof value === 'object' && value !== null
-    ? (value as { data?: unknown }).data
-    : undefined;
+import type { AiGradedRequest } from '../guards/ai-rate-limit.guard';
 
 /**
  * AiRateLimitGuard takes a grading before the handler runs. It goes back when
- * the request fails (provider down, out of quota, answer refused) or when the
- * handler answered with an earlier grade (owner 2026-12-15). Registered for
- * every route in AppModule, which puts it outside TransformInterceptor: it
- * sees the handler's result wrapped in `data`, or bare on a route that skips
- * the wrapper.
+ * the request fails (provider down, out of quota, answer refused), owner
+ * 2026-12-15. Writing answers do not use the guard: WritingService takes the
+ * grading itself, after it knows the answer is not an earlier one.
  */
 @Injectable()
 export class AiGradingRefundInterceptor implements NestInterceptor {
@@ -36,18 +22,15 @@ export class AiGradingRefundInterceptor implements NestInterceptor {
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     const request = context.switchToHttp().getRequest<AiGradedRequest>();
-    return next.handle().pipe(
-      mergeMap(async (result: unknown) => {
-        if (isReusedGrade(result) || isReusedGrade(dataOf(result)))
-          await this.giveBack(request);
-        return result;
-      }),
-      catchError((error: unknown) =>
-        from(this.giveBack(request)).pipe(
-          mergeMap(() => throwError(() => error)),
+    return next
+      .handle()
+      .pipe(
+        catchError((error: unknown) =>
+          from(this.giveBack(request)).pipe(
+            mergeMap(() => throwError(() => error)),
+          ),
         ),
-      ),
-    );
+      );
   }
 
   /** At most once, and never in the way of the answer or its error. */

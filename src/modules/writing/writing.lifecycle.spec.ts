@@ -1,4 +1,3 @@
-import { AI_GRADING_UNUSED } from '../../common/guards/ai-rate-limit.guard';
 import { ForbiddenException } from '@nestjs/common';
 import { QuizType, TopicCategory } from '@prisma/client';
 import { WritingService } from './writing.service';
@@ -181,8 +180,6 @@ describe('Writing Part 2/3 durable lifecycle', () => {
     );
 
     expect(result).toMatchObject({ submissionId: 700, score: 4 });
-    // No AI call was made, so the grading the guard took goes back.
-    expect(AI_GRADING_UNUSED in result).toBe(true);
     expect(ai.evaluateWritingPart2).not.toHaveBeenCalled();
     expect(submissionCreate).not.toHaveBeenCalled();
   });

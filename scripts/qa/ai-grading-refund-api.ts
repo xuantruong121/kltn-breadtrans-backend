@@ -5,8 +5,12 @@
  * - a graded answer costs one grading;
  * - a grading that fails costs none;
  * - the same answer sent again costs none;
- * - the sample voice costs none. (A failed TOEIC explanation is covered by a
- *   unit test: the harness AI always answers it.)
+ * - the sample voice costs none;
+ * - with none left, an earlier answer sent again still returns its grade and a
+ *   new answer is refused (429), and the count stays where it was;
+ * - five requests at once for one attempt cost one grading and grade once.
+ *   (A failed TOEIC explanation is covered by a unit test: the harness AI
+ *   always answers it.)
  * The count is read from the harness Redis (container harness-redis).
  */
 import { execFileSync } from 'node:child_process';
@@ -20,12 +24,24 @@ const redis = (...args: string[]) =>
     encoding: 'utf8',
   }).trim();
 
+/** The Redis key of one learner's gradings today, if any was taken. */
+function quotaKey(userId: number): string | undefined {
+  return redis('--scan', '--pattern', `ai_quota:${userId}:*`)
+    .split(/\s+/)
+    .filter(Boolean)[0];
+}
+
 /** Gradings taken today by one learner, from the harness Redis. */
 function used(userId: number): number {
-  const keys = redis('--scan', '--pattern', `ai_quota:${userId}:*`)
-    .split(/\s+/)
-    .filter(Boolean);
-  return keys.length ? Number(redis('get', keys[0])) : 0;
+  const key = quotaKey(userId);
+  return key ? Number(redis('get', key)) : 0;
+}
+
+/** Puts the learner's count of the day at `count` (harness Redis only). */
+function setUsed(userId: number, count: number) {
+  const key = quotaKey(userId);
+  if (!key) throw new Error('no quota key to set');
+  redis('set', key, String(count));
 }
 
 async function main() {
@@ -135,6 +151,65 @@ async function main() {
     used(learner.userId) === 1,
     `(status ${voice.status}, used ${used(learner.userId)})`,
   );
+
+  // None left (Free: 10). The earlier answer is still returned; a new one is
+  // refused; neither moves the count.
+  setUsed(learner.userId, 10);
+  const replay = await submit('We have a meeting tomorrow morning.', first);
+  check(
+    'with none left, the earlier answer sent again returns its grade',
+    replay.status < 300 &&
+      replay.data?.submissionId === graded.data?.submissionId,
+    `(status ${replay.status})`,
+  );
+  check(
+    'and the count stays at 10',
+    used(learner.userId) === 10,
+    `(used ${used(learner.userId)})`,
+  );
+  const refused = await submit('Another meeting is on Friday.', randomUUID());
+  check(
+    'with none left, a new answer is refused with 429',
+    refused.status === 429,
+    `(status ${refused.status})`,
+  );
+  check(
+    'and the count stays at 10',
+    used(learner.userId) === 10,
+    `(used ${used(learner.userId)})`,
+  );
+
+  // Five requests at once for one attempt: one grading, one stored answer.
+  setUsed(learner.userId, 1);
+  const shared = randomUUID();
+  const burst = await Promise.all(
+    Array.from({ length: 5 }, () =>
+      submit('The meeting is tomorrow at nine.', shared),
+    ),
+  );
+  const statuses = burst.map((response) => response.status).sort();
+  check(
+    'five requests of one attempt: each is answered 201 or 409',
+    burst.every(
+      (response) => response.status === 201 || response.status === 409,
+    ),
+    `(statuses ${statuses.join(',')})`,
+  );
+  check(
+    'and at least one is graded',
+    burst.some((response) => response.status === 201),
+    `(statuses ${statuses.join(',')})`,
+  );
+  check(
+    'and the attempt costs exactly one grading',
+    used(learner.userId) === 2,
+    `(used ${used(learner.userId)})`,
+  );
+  const stored = harnessQuery(
+    `select count(*) from "Submission" where "userId" = ${learner.userId} and "clientAttemptId" = '${shared}'`,
+    DB,
+  )[0][0];
+  check('and stores one answer', Number(stored) === 1, `(stored ${stored})`);
 
   console.log(`\nai-grading-refund failures: ${failureCount()}`);
   process.exit(failureCount() ? 1 : 0);

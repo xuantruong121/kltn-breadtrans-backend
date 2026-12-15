@@ -51,9 +51,9 @@ import {
   type TranslationCheck,
 } from './sentence-translation-result';
 import {
+  aiQuotaExhausted,
   returnAiGrading,
   takeAiGrading,
-  withoutGrading,
 } from '../../common/guards/ai-rate-limit.guard';
 import { InjectRedis } from '@nestjs-modules/ioredis';
 import { MistakesService } from '../mistakes/mistakes.service';
@@ -115,6 +115,8 @@ const PRACTICE_GRADE_ATTEMPTS = 2;
  * another key; the learner's text is not stored and they may submit again.
  */
 const PRACTICE_GRADE_TIMEOUT_MS = 60_000;
+/** How long a grading may hold its attempt's lock (two 60 s tries fit). */
+const ATTEMPT_LOCK_SECONDS = 180;
 /** One sentence is quick to judge; a learner is waiting on it. */
 const TRANSLATION_GRADE_TIMEOUT_MS = 20_000;
 
@@ -1215,12 +1217,15 @@ Task: ${instructions}`
           }
         : undefined;
     const logicalAttemptId = clientAttemptId ?? randomUUID();
-    const existing = await this.getIdempotentSubmission(
-      userId,
-      quizId,
-      logicalAttemptId,
-    );
-    if (existing) {
+    // The grade of this attempt if it was graded already (the answer sent
+    // again), else null. Run again once the attempt's lock is held.
+    const earlier = async () => {
+      const existing = await this.getIdempotentSubmission(
+        userId,
+        quizId,
+        logicalAttemptId,
+      );
+      if (!existing) return null;
       const existingMaxScore = [
         'PROPOSAL',
         'OPINION',
@@ -1242,16 +1247,16 @@ Task: ${instructions}`
           'Lần nộp bài này đang được xử lý hoặc không hợp lệ',
         );
       }
-      return withoutGrading(
-        this.formatAssessmentResponse(
-          existing,
-          existingEvaluation,
-          existingMaxScore,
-          content.taskType,
-          await exerciseState(),
-        ),
+      return this.formatAssessmentResponse(
+        existing,
+        existingEvaluation,
+        existingMaxScore,
+        content.taskType,
+        await exerciseState(),
       );
-    }
+    };
+    const sentAgain = await earlier();
+    if (sentAgain) return sentAgain;
 
     // Catalog practice tasks are graded with their own authored rubric; TOEIC
     // exam writing tasks (no practice topic) keep their exam graders.
@@ -1264,45 +1269,112 @@ Task: ${instructions}`
       );
     }
 
-    // A free PLUS trial grades at most 3 paid-level Writing answers.
-    const trialCounted =
-      !context && (this.quizContentAccess?.isPremium(quiz) ?? false);
-    // Taken before grading and handed back if grading fails (audit R11).
-    const refundTrial = trialCounted
-      ? await this.trial?.takeGrading(userId, 'WRITING')
-      : null;
-
-    let graded: Awaited<ReturnType<WritingService['gradeAnswer']>>;
-    try {
-      graded = await this.gradeAnswer(quiz, content, answer, practiceTask);
-    } catch (error) {
-      await refundTrial?.();
-      throw error;
-    }
-    const { evaluation, validatedEvaluation, detail } = graded;
-    const submission = await this.persistAssessment({
-      detail,
-      exercise,
-      picture: isPictureTask(content)
-        ? { keywords: content.requiredKeywords }
-        : undefined,
-      quizId,
-      quizTitle: quiz.title,
-      quizType: quiz.type,
-      questionId: question.id,
+    return this.gradingFor(
       userId,
-      answer,
-      clientAttemptId: logicalAttemptId,
-      evaluation: validatedEvaluation,
-      maxScore: evaluation.maxScore,
-    });
-    return this.formatAssessmentResponse(
-      submission,
-      { ...validatedEvaluation, detail },
-      evaluation.maxScore,
-      content.taskType,
-      await exerciseState(),
+      role,
+      logicalAttemptId,
+      earlier,
+      async () => {
+        // A free PLUS trial grades at most 3 paid-level Writing answers.
+        const trialCounted =
+          !context && (this.quizContentAccess?.isPremium(quiz) ?? false);
+        // Taken before grading and handed back if grading fails (audit R11).
+        const refundTrial = trialCounted
+          ? await this.trial?.takeGrading(userId, 'WRITING')
+          : null;
+
+        let graded: Awaited<ReturnType<WritingService['gradeAnswer']>>;
+        try {
+          graded = await this.gradeAnswer(quiz, content, answer, practiceTask);
+        } catch (error) {
+          await refundTrial?.();
+          throw error;
+        }
+        const { evaluation, validatedEvaluation, detail } = graded;
+        const submission = await this.persistAssessment({
+          detail,
+          exercise,
+          picture: isPictureTask(content)
+            ? { keywords: content.requiredKeywords }
+            : undefined,
+          quizId,
+          quizTitle: quiz.title,
+          quizType: quiz.type,
+          questionId: question.id,
+          userId,
+          answer,
+          clientAttemptId: logicalAttemptId,
+          evaluation: validatedEvaluation,
+          maxScore: evaluation.maxScore,
+        });
+        return this.formatAssessmentResponse(
+          submission,
+          { ...validatedEvaluation, detail },
+          evaluation.maxScore,
+          content.taskType,
+          await exerciseState(),
+        );
+      },
     );
+  }
+
+  /**
+   * Runs the grading of one attempt under the learner's daily AI allowance.
+   * The grading is taken here, after it is known the answer is not an earlier
+   * one sent again, and under a lock per attempt so two requests of one
+   * attempt grade once. A refused or failed grading is given back. Without
+   * Redis (tests only) nothing is counted or locked.
+   */
+  private async gradingFor<T>(
+    userId: number,
+    role: import('@prisma/client').Role | undefined,
+    attemptId: string,
+    earlier: () => Promise<T | null>,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const redis = this.redis;
+    if (!redis) return work();
+    const lockKey = `ai-attempt:${userId}:${attemptId}`;
+    const locked = await redis.set(
+      lockKey,
+      randomUUID(),
+      'EX',
+      ATTEMPT_LOCK_SECONDS,
+      'NX',
+    );
+    if (!locked)
+      throw new ConflictException('Bài này đang được chấm, hãy chờ giây lát');
+    try {
+      // The other request may have stored this attempt while we waited.
+      const sentAgain = await earlier();
+      if (sentAgain) return sentAgain;
+      if (role === 'ADMIN') return await work();
+      const planCode =
+        (await this.subscriptions?.planCodeFor(userId)) ?? 'FREE';
+      const taken = await takeAiGrading(redis, userId, planCode);
+      if (!taken.allowed) {
+        await returnAiGrading(redis, taken.key);
+        throw aiQuotaExhausted(planCode, taken.limit, taken.count);
+      }
+      try {
+        return await work();
+      } catch (error) {
+        try {
+          await returnAiGrading(redis, taken.key);
+        } catch (giveBackError) {
+          this.logger.warn(
+            `Could not give the AI grading back: ${(giveBackError as Error)?.message ?? giveBackError}`,
+          );
+        }
+        throw error;
+      }
+    } finally {
+      try {
+        await redis.del(lockKey);
+      } catch {
+        // The lock expires on its own.
+      }
+    }
   }
 
   /**
@@ -1649,116 +1721,128 @@ Task: ${instructions}`
     });
 
     const logicalAttemptId = clientAttemptId ?? randomUUID();
-    const existing = await this.getIdempotentSubmission(
-      userId,
-      source.quizId,
-      logicalAttemptId,
-    );
-    if (existing) {
+    // The revision of this attempt if it was graded already, else null.
+    const earlier = async () => {
+      const existing = await this.getIdempotentSubmission(
+        userId,
+        source.quizId,
+        logicalAttemptId,
+      );
+      if (!existing) return null;
       const previous = this.parsePersistedEvaluation(existing.aiFeedback, 0);
       if (!previous || existing.revisionOfId !== rootId)
         throw new ConflictException(
           'Lần nộp bài này đang được xử lý hoặc không hợp lệ',
         );
-      return withoutGrading(respond(existing, previous, 0, chain));
-    }
+      return respond(existing, previous, 0, chain);
+    };
+    const sentAgain = await earlier();
+    if (sentAgain) return sentAgain;
 
     const gate = revisionGate(chain, answer, revisionLimit);
     if (!gate.ok && gate.reason === 'LIMIT') throw limitReached();
     if (!gate.ok)
       throw new BadRequestException('Hãy sửa bài viết trước khi nộp lại.');
 
-    // A free PLUS trial grades at most 3 paid-level Writing answers; a
-    // revision is one more graded answer.
-    const trialCounted = this.quizContentAccess?.isPremium(quiz) ?? false;
-    // Taken before grading and handed back if grading fails (audit R11).
-    const refundTrial = trialCounted
-      ? await this.trial?.takeGrading(userId, 'WRITING')
-      : null;
+    return this.gradingFor(
+      userId,
+      role,
+      logicalAttemptId,
+      earlier,
+      async () => {
+        // A free PLUS trial grades at most 3 paid-level Writing answers; a
+        // revision is one more graded answer.
+        const trialCounted = this.quizContentAccess?.isPremium(quiz) ?? false;
+        // Taken before grading and handed back if grading fails (audit R11).
+        const refundTrial = trialCounted
+          ? await this.trial?.takeGrading(userId, 'WRITING')
+          : null;
 
-    const previousAttempt = chain[chain.length - 1];
-    let graded: Awaited<ReturnType<WritingService['gradeAnswer']>>;
-    try {
-      graded = await this.gradeAnswer(
-        quiz,
-        content,
-        answer,
-        practiceTask,
-        revisionGraderInput(previousAttempt),
-      );
-    } catch (error) {
-      await refundTrial?.();
-      throw error;
-    }
-    const { evaluation, validatedEvaluation, detail } = graded;
+        const previousAttempt = chain[chain.length - 1];
+        let graded: Awaited<ReturnType<WritingService['gradeAnswer']>>;
+        try {
+          graded = await this.gradeAnswer(
+            quiz,
+            content,
+            answer,
+            practiceTask,
+            revisionGraderInput(previousAttempt),
+          );
+        } catch (error) {
+          await refundTrial?.();
+          throw error;
+        }
+        const { evaluation, validatedEvaluation, detail } = graded;
 
-    const feedback = JSON.stringify({
-      ...(detail ?? {}),
-      feedback: validatedEvaluation.feedback,
-      suggestions: validatedEvaluation.suggestions,
-      maxScore: evaluation.maxScore,
-      score: validatedEvaluation.score,
-      skill: 'WRITING',
-    });
-    let created: { id: number };
-    try {
-      created = await this.prisma.$transaction(async (tx) => {
-        // Two requests at once must not both take the last revision.
-        await tx.$queryRaw`SELECT id FROM "Submission" WHERE id = ${rootId} FOR UPDATE`;
-        const used = await tx.submission.count({
-          where: { revisionOfId: rootId },
+        const feedback = JSON.stringify({
+          ...(detail ?? {}),
+          feedback: validatedEvaluation.feedback,
+          suggestions: validatedEvaluation.suggestions,
+          maxScore: evaluation.maxScore,
+          score: validatedEvaluation.score,
+          skill: 'WRITING',
         });
-        if (used >= revisionLimit) throw limitReached();
-        const row = await tx.submission.create({
-          data: {
-            quizId: source.quizId,
-            userId,
-            clientAttemptId: logicalAttemptId,
-            revisionOfId: rootId,
-            score: validatedEvaluation.score,
-            aiFeedback: feedback,
-            results: {
-              create: [
-                {
-                  questionId: question.id,
-                  answer,
-                  score: validatedEvaluation.score,
+        let created: { id: number };
+        try {
+          created = await this.prisma.$transaction(async (tx) => {
+            // Two requests at once must not both take the last revision.
+            await tx.$queryRaw`SELECT id FROM "Submission" WHERE id = ${rootId} FOR UPDATE`;
+            const used = await tx.submission.count({
+              where: { revisionOfId: rootId },
+            });
+            if (used >= revisionLimit) throw limitReached();
+            const row = await tx.submission.create({
+              data: {
+                quizId: source.quizId,
+                userId,
+                clientAttemptId: logicalAttemptId,
+                revisionOfId: rootId,
+                score: validatedEvaluation.score,
+                aiFeedback: feedback,
+                results: {
+                  create: [
+                    {
+                      questionId: question.id,
+                      answer,
+                      score: validatedEvaluation.score,
+                    },
+                  ],
                 },
-              ],
-            },
-          },
-          select: { id: true },
-        });
-        await tx.learningActivity.create({
-          data: {
+              },
+              select: { id: true },
+            });
+            await tx.learningActivity.create({
+              data: {
+                userId,
+                type: 'WRITING_PRACTICE_COMPLETED',
+                title: `${quiz.title} — bản sửa ${used + 1}`,
+                detail: `${validatedEvaluation.score}/${evaluation.maxScore} điểm`,
+                score: Math.round(
+                  (validatedEvaluation.score / evaluation.maxScore) * 100,
+                ),
+                sourceType: 'WRITING_SUBMISSION',
+                sourceId: String(row.id),
+              },
+            });
+            return row;
+          });
+        } catch (error) {
+          if (!this.isClientAttemptConflict(error)) throw error;
+          const stored = await this.getIdempotentSubmission(
             userId,
-            type: 'WRITING_PRACTICE_COMPLETED',
-            title: `${quiz.title} — bản sửa ${used + 1}`,
-            detail: `${validatedEvaluation.score}/${evaluation.maxScore} điểm`,
-            score: Math.round(
-              (validatedEvaluation.score / evaluation.maxScore) * 100,
-            ),
-            sourceType: 'WRITING_SUBMISSION',
-            sourceId: String(row.id),
-          },
-        });
-        return row;
-      });
-    } catch (error) {
-      if (!this.isClientAttemptConflict(error)) throw error;
-      const stored = await this.getIdempotentSubmission(
-        userId,
-        source.quizId,
-        logicalAttemptId,
-      );
-      if (!stored || stored.revisionOfId !== rootId) throw error;
-      created = stored;
-    }
-    return respond(
-      created,
-      { ...validatedEvaluation, detail },
-      evaluation.maxScore,
-      await loadRevisionChain(this.prisma, rootId),
+            source.quizId,
+            logicalAttemptId,
+          );
+          if (!stored || stored.revisionOfId !== rootId) throw error;
+          created = stored;
+        }
+        return respond(
+          created,
+          { ...validatedEvaluation, detail },
+          evaluation.maxScore,
+          await loadRevisionChain(this.prisma, rootId),
+        );
+      },
     );
   }
 
@@ -1822,12 +1906,14 @@ Task: ${instructions}`
       context,
     );
     const logicalAttemptId = clientAttemptId ?? randomUUID();
-    const existing = await this.getIdempotentSubmission(
-      userId,
-      quizId,
-      logicalAttemptId,
-    );
-    if (existing) {
+    // The grade of this attempt if it was graded already, else null.
+    const earlier = async () => {
+      const existing = await this.getIdempotentSubmission(
+        userId,
+        quizId,
+        logicalAttemptId,
+      );
+      if (!existing) return null;
       const previous = this.parsePersistedEvaluation(
         existing.aiFeedback,
         task.maxScore,
@@ -1837,46 +1923,58 @@ Task: ${instructions}`
           'Lần nộp bài này đang được xử lý hoặc không hợp lệ',
         );
       }
-      return withoutGrading(
-        this.formatAssessmentResponse(
-          existing,
-          previous,
+      return this.formatAssessmentResponse(
+        existing,
+        previous,
+        task.maxScore,
+        task.content.taskType,
+      );
+    };
+    const sentAgain = await earlier();
+    if (sentAgain) return sentAgain;
+
+    return this.gradingFor(
+      userId,
+      role,
+      logicalAttemptId,
+      earlier,
+      async () => {
+        let evaluation: {
+          score: number;
+          feedback: string;
+          suggestions: string[];
+        };
+        try {
+          const raw = task.isPart3
+            ? await this.aiService.evaluateWritingPart3(task.prompt, answer)
+            : await this.aiService.evaluateWritingPart2(task.prompt, answer);
+          evaluation = this.validateEvaluation(raw, task.maxScore);
+        } catch (error) {
+          if (error instanceof ServiceUnavailableException) throw error;
+          throw new ServiceUnavailableException(
+            'Dịch vụ chấm bài hiện không khả dụng. Bài viết chưa được hoàn tất; hãy thử lại.',
+            { cause: error as Error },
+          );
+        }
+
+        const submission = await this.persistAssessment({
+          quizId,
+          quizTitle: task.quiz.title,
+          quizType: task.quiz.type,
+          questionId: task.question.id,
+          userId,
+          answer,
+          clientAttemptId: logicalAttemptId,
+          evaluation,
+          maxScore: task.maxScore,
+        });
+        return this.formatAssessmentResponse(
+          submission,
+          evaluation,
           task.maxScore,
           task.content.taskType,
-        ),
-      );
-    }
-
-    let evaluation: { score: number; feedback: string; suggestions: string[] };
-    try {
-      const raw = task.isPart3
-        ? await this.aiService.evaluateWritingPart3(task.prompt, answer)
-        : await this.aiService.evaluateWritingPart2(task.prompt, answer);
-      evaluation = this.validateEvaluation(raw, task.maxScore);
-    } catch (error) {
-      if (error instanceof ServiceUnavailableException) throw error;
-      throw new ServiceUnavailableException(
-        'Dịch vụ chấm bài hiện không khả dụng. Bài viết chưa được hoàn tất; hãy thử lại.',
-        { cause: error as Error },
-      );
-    }
-
-    const submission = await this.persistAssessment({
-      quizId,
-      quizTitle: task.quiz.title,
-      quizType: task.quiz.type,
-      questionId: task.question.id,
-      userId,
-      answer,
-      clientAttemptId: logicalAttemptId,
-      evaluation,
-      maxScore: task.maxScore,
-    });
-    return this.formatAssessmentResponse(
-      submission,
-      evaluation,
-      task.maxScore,
-      task.content.taskType,
+        );
+      },
     );
   }
 }
