@@ -5,12 +5,11 @@ Tài liệu này mô tả cách đưa backend, cơ sở dữ liệu, Redis và w
 ## 0. Kiến trúc
 
 ```
-Trình duyệt ──https──> Vercel (giao diện Next.js, tên miền breadtrans.com hoặc *.vercel.app)
-                         │  /api/*  được Next.js chuyển tiếp (rewrite) sang API_ORIGIN
-                         ▼
-                    VPS: Caddy :80/:443 ──> api :3000 ──> postgres (kltn_db)
-                                              │  └────> redis
-                    speaking-worker (BullMQ) ─┘
+Trình duyệt ──https──> Vercel (giao diện Next.js, tên miền breadtrans.com)
+     │
+     └──https──> VPS: Caddy :80/:443 (api.breadtrans.com) ──> api :3000 ──> postgres (kltn_db)
+                                                                  │  └────> redis
+                                         speaking-worker (BullMQ) ─┘
                     postgres-backup: pg_dump mỗi ngày 00:01 (giờ Việt Nam)
 ```
 
@@ -243,11 +242,11 @@ Lần đầu Caddy cần 10–60 giây để xin chứng chỉ; xem `docker comp
 | Biến | Giá trị |
 |---|---|
 | `API_ORIGIN` | `https://<API_HOST>` (không có `/` cuối) |
-| `NEXT_PUBLIC_API_URL` | `/api` |
+| `NEXT_PUBLIC_API_URL` | `https://<API_HOST>` (Production, từ 15/12/2026; bản Preview giữ `/api`) |
 | `NEXT_PUBLIC_SOCKET_URL` | `https://<API_HOST>` |
 | `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | khoá công khai VAPID mới |
 
-Trình duyệt gọi `/api` cùng nguồn gốc với giao diện; Next.js chuyển tiếp sang VPS, nên cookie refresh (đường dẫn `/api/auth`) là cookie bên thứ nhất. Backend cần `CORS_ORIGIN` và `FRONTEND_URL` đúng địa chỉ Vercel (khớp chính xác, không có `/` cuối); các bản Preview của Vercel có địa chỉ khác sẽ không được phép.
+**Từ 15/12/2026 trình duyệt gọi thẳng `https://<API_HOST>`** (tên miền con của cùng tên miền với giao diện, nên là cùng một site). Trước đó trình duyệt gọi `/api` và Next.js chuyển tiếp sang VPS; cách đó làm Caddy bỏ tiêu đề IP của Vercel nên API chỉ thấy IP của Vercel (kiểm ngày 15/12/2026: IP trong `UserConsent` không phải IP người đăng ký), mọi giới hạn theo IP tính chung và IP ghi trong bản ghi sai. Cookie refresh khi đó có đường dẫn `/auth` (`AUTH_COOKIE_PATH` để trống), `SameSite=Strict` vẫn gửi được vì cùng site. `API_ORIGIN` và đường chuyển tiếp `/api` giữ lại làm đường lùi và cho bản Preview. Backend cần `CORS_ORIGIN` và `FRONTEND_URL` đúng địa chỉ Vercel (khớp chính xác, không có `/` cuối); các bản Preview của Vercel có địa chỉ khác sẽ không được phép.
 
 **Google OAuth** (Google Cloud Console → Credentials): thêm địa chỉ Vercel vào *Authorized JavaScript origins*; thêm `https://<API_HOST>/auth/google/callback` vào *Authorized redirect URIs*; `GOOGLE_CALLBACK_URL` trong `.env.production` giống hệt.
 
@@ -300,7 +299,7 @@ Bản sao lưu chỉ có giá trị khi đã khôi phục được; ghi kết qu
 | `compose` dừng với "POSTGRES_PASSWORD is required" | Thiếu biến hoặc quên `--env-file .env.production` | Thêm biến, chạy lại với `--env-file` |
 | Caddy không có chứng chỉ | DNS chưa trỏ đúng, cổng 80/443 bị chặn, hoặc vượt hạn mức Let's Encrypt | `logs caddy`; kiểm `ufw status`; đổi tên miền con |
 | Giao diện báo lỗi CORS | `CORS_ORIGIN` không khớp chính xác địa chỉ Vercel | Sửa `.env.production`, `up -d` lại `api` |
-| Đăng nhập xong bị đăng xuất khi tải lại | Cookie refresh không đi qua `/api` của Vercel (thiếu `API_ORIGIN` hoặc `AUTH_COOKIE_PATH` sai) | Kiểm biến Vercel và `AUTH_COOKIE_PATH=/api/auth`; Redeploy |
+| Đăng nhập xong bị đăng xuất khi tải lại | Đường dẫn cookie không khớp cách gọi: gọi thẳng API thì `AUTH_COOKIE_PATH` phải trống (`/auth`); qua `/api` của Vercel thì phải `/api/auth` | Đặt `NEXT_PUBLIC_API_URL` và `AUTH_COOKIE_PATH` cùng một cách (thẳng: `https://<API_HOST>` và trống; qua proxy: `/api` và `/api/auth`); Redeploy và `up -d api` |
 | Chấm nói không chạy | Worker không thấy Redis hoặc `MOCK_AZURE_SPEECH` sai | `logs speaking-worker`; kiểm `.env.production` |
 | `migrate deploy` báo lỗi lúc khởi động `api` | Khôi phục chưa xong hoặc cơ sở dữ liệu khác | Không sửa tay; xem `logs api` rồi hỏi |
 
