@@ -36,7 +36,9 @@ export function buildCorsOptions(
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+    // No allowedHeaders: the cors package then echoes the headers the browser
+    // asks for in the preflight. A fixed list broke every call that sends
+    // Idempotency-Key or x-trace-id. The origin list above is the real lock.
     maxAge: CORS_MAX_AGE_SECONDS,
   };
 }
