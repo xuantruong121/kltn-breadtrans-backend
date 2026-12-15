@@ -1,6 +1,7 @@
 import { SCHEDULE_CRON_OPTIONS } from '@nestjs/schedule/dist/schedule.constants';
 import { CronTime } from 'cron';
 import { SystemJobsScheduler } from '../../jobs/system-jobs.scheduler';
+import { ToeicOverdueAttemptScheduler } from '../../modules/toeic/toeic-overdue-attempt.scheduler';
 import { StalePurchaseScheduler } from '../../modules/subscription/stale-purchase.scheduler';
 import { BUSINESS_TIMEZONE } from './business-time.util';
 
@@ -14,6 +15,7 @@ type SchedulerClass = { prototype: object; name: string };
 const SCHEDULERS: SchedulerClass[] = [
   SystemJobsScheduler,
   StalePurchaseScheduler,
+  ToeicOverdueAttemptScheduler,
 ];
 
 function cronMethods(cls: SchedulerClass) {

@@ -1352,6 +1352,32 @@ export class ToeicService {
     return result;
   }
 
+  /**
+   * Background sweep for attempts whose deadline passed while nobody called
+   * the API (browser closed, phone locked). Each one is finalized exactly as
+   * a late request would: scored from the saved answers, submittedAt set to
+   * the deadline. One failing attempt does not stop the rest.
+   */
+  async finalizeOverdueAttempts(now: Date = new Date(), limit = 50) {
+    const overdue = await this.prisma.toeicAttempt.findMany({
+      where: { status: AttemptStatus.IN_PROGRESS, deadline: { lte: now } },
+      orderBy: { deadline: 'asc' },
+      take: limit,
+      select: { id: true, userId: true },
+    });
+    const result = { finalized: 0, skipped: 0, failed: 0 };
+    for (const attempt of overdue) {
+      try {
+        const outcome = await this.finalizeExpired(attempt.id, attempt.userId);
+        if (outcome.finalized) result.finalized++;
+        else result.skipped++;
+      } catch {
+        result.failed++;
+      }
+    }
+    return result;
+  }
+
   private async emitSubmissionEvent(attempt: any, userId: number) {
     if (!this.eventEmitter) return;
     await this.eventEmitter.emitAsync('toeic.submitted', {

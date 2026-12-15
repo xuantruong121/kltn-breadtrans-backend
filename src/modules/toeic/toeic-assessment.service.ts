@@ -14,9 +14,13 @@ import { SubscriptionService } from '../subscription/subscription.service';
 import { summarizeAssessmentSkills } from './toeic-assessment-result';
 import {
   attemptTimeSummary,
+  COMPONENT_SECONDS,
+  SECTION_GRACE_SECONDS,
   canContinueSession,
+  isSectionOverdue,
   openSection,
   sectionCutoff,
+  sectionEndsAt,
   sessionDeadline,
   timedSections,
 } from './toeic-assessment-session';
@@ -667,6 +671,128 @@ export class ToeicAssessmentService {
     // grades, and the system job retries any that fail here.
     void this.writing.gradeExamSubmissions(ungraded).catch(() => undefined);
     return this.getAttempt(attemptId, userId);
+  }
+
+  /**
+   * Background sweep for sections left running past their clock: the learner
+   * closed the browser and never pressed submit. Each one closes at its own
+   * deadline with what the server already holds: Speaking links the
+   * recordings made inside the window, Writing links the answers already
+   * stored (the page keeps a draft only in the browser, so nothing is
+   * invented), Listening & Reading needs its child attempt already submitted
+   * (the attempt sweep runs first). When every required section is done the
+   * session completes too. One failing section does not stop the rest.
+   */
+  async closeOverdueSections(now: Date = new Date(), limit = 50) {
+    const timed = [
+      ToeicAssessmentComponentKind.SPEAKING,
+      ToeicAssessmentComponentKind.WRITING,
+    ].map((kind) => ({
+      assessmentComponent: { kind },
+      startedAt: {
+        lte: new Date(
+          now.getTime() -
+            ((COMPONENT_SECONDS[kind] ?? 0) + SECTION_GRACE_SECONDS) * 1000,
+        ),
+      },
+    }));
+    const candidates = await this.db.toeicAssessmentAttemptComponent.findMany({
+      where: {
+        status: ToeicAssessmentAttemptComponentStatus.IN_PROGRESS,
+        assessmentAttempt: { status: ToeicAssessmentAttemptStatus.IN_PROGRESS },
+        OR: [
+          ...timed,
+          {
+            assessmentComponent: {
+              kind: ToeicAssessmentComponentKind.LISTENING_READING,
+            },
+            toeicAttempt: { deadline: { lte: now } },
+          },
+        ],
+      },
+      orderBy: { startedAt: 'asc' },
+      take: limit,
+      include: {
+        assessmentComponent: true,
+        toeicAttempt: { select: { status: true, deadline: true } },
+        assessmentAttempt: { select: { userId: true, startedAt: true } },
+      },
+    });
+    const result = { closed: 0, skipped: 0, failed: 0 };
+    for (const state of candidates) {
+      const kind = state.assessmentComponent.kind;
+      const endsAt = sectionEndsAt(state);
+      // Listening & Reading closes only after its child attempt is submitted;
+      // isSectionOverdue also accepts an unsubmitted child, so check it here.
+      const childReady =
+        kind !== ToeicAssessmentComponentKind.LISTENING_READING ||
+        state.toeicAttempt?.status === 'SUBMITTED';
+      if (!endsAt || !childReady || !isSectionOverdue(state, now)) {
+        result.skipped++;
+        continue;
+      }
+      try {
+        let claimed = false;
+        let ungraded: number[] = [];
+        await this.db.$transaction(async (tx) => {
+          // Claim first: a learner who closes the section at the same moment
+          // wins, and the sweep leaves it alone.
+          const claim = await tx.toeicAssessmentAttemptComponent.updateMany({
+            where: {
+              id: state.id,
+              status: ToeicAssessmentAttemptComponentStatus.IN_PROGRESS,
+            },
+            data: {
+              status: ToeicAssessmentAttemptComponentStatus.COMPLETED,
+              submittedAt: endsAt,
+              completedAt: endsAt,
+            },
+          });
+          if (claim.count === 0) return;
+          claimed = true;
+          const userId = state.assessmentAttempt.userId;
+          const opened = state.startedAt ?? state.assessmentAttempt.startedAt;
+          const cutoff = sectionCutoff(kind, state.startedAt);
+          if (kind === ToeicAssessmentComponentKind.SPEAKING) {
+            await this.attachSpeakingSubmissions(
+              tx,
+              state.id,
+              state.assessmentComponent.speakingPracticeSetId!,
+              userId,
+              opened,
+              cutoff,
+            );
+          } else if (kind === ToeicAssessmentComponentKind.WRITING) {
+            ungraded = await this.attachWritingAnswers(
+              tx,
+              state.id,
+              state.assessmentComponent.writingSetId!,
+              userId,
+              [],
+              opened,
+              cutoff,
+            );
+          }
+          await this.completeParentIfReady(
+            tx,
+            state.assessmentAttemptId,
+            endsAt,
+          );
+        });
+        if (!claimed) {
+          result.skipped++;
+          continue;
+        }
+        result.closed++;
+        if (ungraded.length > 0)
+          void this.writing
+            .gradeExamSubmissions(ungraded)
+            .catch(() => undefined);
+      } catch {
+        result.failed++;
+      }
+    }
+    return result;
   }
 
   async history(userId: number) {
@@ -1365,6 +1491,7 @@ export class ToeicAssessmentService {
   private async completeParentIfReady(
     tx: Prisma.TransactionClient,
     attemptId: number,
+    at: Date = new Date(),
   ) {
     const required = await tx.toeicAssessmentAttemptComponent.findMany({
       where: { assessmentAttemptId: attemptId },
@@ -1384,8 +1511,8 @@ export class ToeicAssessmentService {
         where: { id: attemptId },
         data: {
           status: ToeicAssessmentAttemptStatus.COMPLETED,
-          submittedAt: new Date(),
-          completedAt: new Date(),
+          submittedAt: at,
+          completedAt: at,
         },
       });
     }
