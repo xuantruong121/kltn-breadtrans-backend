@@ -1,7 +1,6 @@
 import { SCHEDULE_CRON_OPTIONS } from '@nestjs/schedule/dist/schedule.constants';
 import { CronTime } from 'cron';
 import { SystemJobsScheduler } from '../../jobs/system-jobs.scheduler';
-import { PaymentReconciliationScheduler } from '../../modules/subscription/payment-reconciliation.scheduler';
 import { StalePurchaseScheduler } from '../../modules/subscription/stale-purchase.scheduler';
 import { BUSINESS_TIMEZONE } from './business-time.util';
 
@@ -14,7 +13,6 @@ type SchedulerClass = { prototype: object; name: string };
 
 const SCHEDULERS: SchedulerClass[] = [
   SystemJobsScheduler,
-  PaymentReconciliationScheduler,
   StalePurchaseScheduler,
 ];
 
@@ -87,7 +85,6 @@ describe('no scheduled job runs at 00:00 (owner 2026-11-27)', () => {
   it.each([
     [SystemJobsScheduler, 'enqueueVocabularyReview'],
     [SystemJobsScheduler, 'enqueueExamWritingGrading'],
-    [PaymentReconciliationScheduler, 'reconcileRecentTransactions'],
     [StalePurchaseScheduler, 'sweep'],
   ] as const)(
     '%p.%s keeps every five minutes, 00:00 moved to 00:02',

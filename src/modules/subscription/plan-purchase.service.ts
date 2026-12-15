@@ -232,9 +232,6 @@ export class PlanPurchaseService {
       const paymentIntentExpiresAt = new Date(
         createdAt.getTime() + this.paymentIntentTtlMs,
       );
-      const autoMatchUntil = this.payos?.isEnabled()
-        ? null
-        : new Date(createdAt.getTime() + this.autoMatchGraceMs);
       await tx.planPayment.create({
         data: {
           planPurchaseId: created.id,
@@ -245,7 +242,9 @@ export class PlanPurchaseService {
           bankName: bank?.bankName ?? null,
           bankAccountNumber: bank?.accountNumber ?? null,
           paymentIntentExpiresAt,
-          autoMatchUntil,
+          // No bank feed matches a transfer by itself any more (SePay removed
+          // 2026-12-15): PayOS confirms by webhook, an admin confirms by hand.
+          autoMatchUntil: null,
         },
       });
       return tx.planPurchase.findUniqueOrThrow({
@@ -395,9 +394,6 @@ export class PlanPurchaseService {
       const paymentIntentExpiresAt = new Date(
         created.createdAt.getTime() + this.paymentIntentTtlMs,
       );
-      const autoMatchUntil = this.payos?.isEnabled()
-        ? null
-        : new Date(created.createdAt.getTime() + this.autoMatchGraceMs);
       await tx.planPayment.create({
         data: {
           planPurchaseId: created.id,
@@ -408,7 +404,9 @@ export class PlanPurchaseService {
           bankName: bank?.bankName ?? null,
           bankAccountNumber: bank?.accountNumber ?? null,
           paymentIntentExpiresAt,
-          autoMatchUntil,
+          // No bank feed matches a transfer by itself any more (SePay removed
+          // 2026-12-15): PayOS confirms by webhook, an admin confirms by hand.
+          autoMatchUntil: null,
         },
       });
       await tx.planPurchase.update({
@@ -625,7 +623,7 @@ export class PlanPurchaseService {
    */
   async confirmPaidOrHold(purchaseId: number): Promise<'CONFIRMED' | 'REVIEW'> {
     try {
-      await this.confirmPurchaseFromWebhook(purchaseId, undefined);
+      await this.confirmPurchaseFromWebhook(purchaseId);
       return 'CONFIRMED';
     } catch (error) {
       if (
@@ -639,20 +637,17 @@ export class PlanPurchaseService {
 
   async confirmPurchaseFromWebhook(
     purchaseId: number,
-    bankTransactionId?: number,
     transaction?: Prisma.TransactionClient,
   ): Promise<PurchaseWithDetails> {
     if (transaction) {
       return this.confirmPurchaseInTransaction(transaction, purchaseId, {
         source: 'AUTO_WEBHOOK',
-        bankTransactionId,
       });
     }
     // With the caller's transaction the commit is the caller's: no notice yet.
     const confirmed = await this.prisma.$transaction(async (tx) => {
       return this.confirmPurchaseInTransaction(tx, purchaseId, {
         source: 'AUTO_WEBHOOK',
-        bankTransactionId,
       });
     });
     this.announce(confirmed.userId);
@@ -665,7 +660,6 @@ export class PlanPurchaseService {
     options: {
       source: 'ADMIN' | 'AUTO_WEBHOOK';
       actorId?: number;
-      bankTransactionId?: number;
     },
   ): Promise<PurchaseWithDetails> {
     const hint = await tx.planPurchase.findUnique({
@@ -851,15 +845,6 @@ export class PlanPurchaseService {
         confirmationSource: options.source,
       },
     });
-    if (options.bankTransactionId !== undefined) {
-      await tx.bankTransaction.update({
-        where: { id: options.bankTransactionId },
-        data: {
-          matchedPlanPaymentId: current.payment.id,
-          matchStatus: 'MATCHED',
-        },
-      });
-    }
     await tx.planPurchase.update({
       where: { id: current.id },
       data: {
@@ -959,12 +944,6 @@ export class PlanPurchaseService {
   private readonly staleGraceMs =
     Number(process.env.PAYMENT_STALE_GRACE_MINUTES || 10) * 60 * 1000;
 
-  private readonly autoMatchGraceMs =
-    Number(process.env.SEPAY_LEGACY_AUTO_MATCH_GRACE_HOURS || 24) *
-    60 *
-    60 *
-    1000;
-
   private isActivePaymentIntent(purchase: PurchaseWithDetails): boolean {
     const payment = purchase.payment;
     const now = Date.now();
@@ -992,11 +971,7 @@ export class PlanPurchaseService {
         payosIntent.bankAccountName,
       );
     }
-    return Boolean(
-      payment?.autoMatchUntil &&
-      payment.autoMatchUntil.getTime() > now &&
-      payment.bankAccountNumber,
-    );
+    return Boolean(payment?.bankAccountNumber);
   }
 
   private async expirePaymentIntent(
