@@ -1,3 +1,6 @@
+import cors from 'cors';
+import express from 'express';
+import request from 'supertest';
 import { buildCorsOptions } from './cors';
 
 type OriginCallback = (error: Error | null, allow?: boolean) => void;
@@ -29,9 +32,36 @@ describe('buildCorsOptions', () => {
       allow: true,
     });
     expect(options.credentials).toBe(true);
-    expect(options.allowedHeaders).toEqual(
-      expect.arrayContaining(['Authorization', 'X-Requested-With']),
+  });
+
+  it('answers a preflight for every header the web app sends', async () => {
+    // Idempotency-Key (speaking submit, market exchange, exam generation) and
+    // x-trace-id are not safelisted: if the preflight does not allow them the
+    // browser blocks the call with a CORS error before it leaves.
+    const app = express();
+    app.use(cors(buildCorsOptions(production)));
+    app.post('/speaking/exercises/2/submit', (_req, res) => {
+      res.json({ ok: true });
+    });
+    const wanted =
+      'authorization,content-type,idempotency-key,x-requested-with,x-trace-id';
+
+    const res = await request(app)
+      .options('/speaking/exercises/2/submit')
+      .set('Origin', 'https://breadtrans.com')
+      .set('Access-Control-Request-Method', 'POST')
+      .set('Access-Control-Request-Headers', wanted);
+
+    expect(res.status).toBe(204);
+    expect(res.headers['access-control-allow-origin']).toBe(
+      'https://breadtrans.com',
     );
+    expect(res.headers['access-control-allow-credentials']).toBe('true');
+    const allowed = String(res.headers['access-control-allow-headers'])
+      .toLowerCase()
+      .split(',')
+      .map((h) => h.trim());
+    for (const header of wanted.split(',')) expect(allowed).toContain(header);
   });
 
   it('refuses an origin that is not on the list', () => {
