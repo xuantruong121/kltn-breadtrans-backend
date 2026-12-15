@@ -78,7 +78,7 @@ export async function grantPlusTrialOnce(
         userId,
         type: `trial:${sub.id}`,
         title: `Bạn được dùng thử Plus ${TRIAL_DAYS} ngày`,
-        body: 'Nói và Viết mức Trung cấp đã mở, gồm 5 lượt chấm Nói và 3 lượt chấm Viết. Hết hạn dùng thử, bạn quay về gói Free và không mất dữ liệu học.',
+        body: 'Trong 3 ngày, bài Nói và Viết ở mức Cơ bản vẫn chấm theo hạn mức mỗi ngày của gói Plus (30 bài). Ở mức Trung cấp bạn được 5 lượt chấm Nói và 3 lượt chấm Viết cho cả 3 ngày, không phải mỗi ngày; bài bị lỗi khi chấm không bị tính lượt. Hết hạn dùng thử, bạn quay về gói Free và không mất dữ liệu học.',
         url: '/plans',
       },
     });

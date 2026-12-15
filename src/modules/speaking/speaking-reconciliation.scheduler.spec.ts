@@ -2,6 +2,11 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { SpeakingReconciliationScheduler } from './speaking-reconciliation.scheduler';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SpeakingQueueService } from './speaking-queue.service';
+import { refundGradingsForFailedSubmission } from './speaking-ai-quota-refund';
+
+jest.mock('./speaking-ai-quota-refund', () => ({
+  refundGradingsForFailedSubmission: jest.fn().mockResolvedValue(true),
+}));
 
 describe('SpeakingReconciliationScheduler (BullMQ Job State Recovery)', () => {
   let scheduler: SpeakingReconciliationScheduler;
@@ -14,6 +19,7 @@ describe('SpeakingReconciliationScheduler (BullMQ Job State Recovery)', () => {
 
     mockQueue = {
       getJob: jest.fn(),
+      client: Promise.resolve({ redis: 'client' }),
     };
 
     mockQueueService = {
@@ -214,6 +220,12 @@ describe('SpeakingReconciliationScheduler (BullMQ Job State Recovery)', () => {
       }),
     );
     expect(mockQueueService.enqueueSubmission).not.toHaveBeenCalled();
+    // Never graded: the trial's paid-level Speaking grading is given back.
+    expect(refundGradingsForFailedSubmission).toHaveBeenCalledWith(
+      mockPrisma,
+      { redis: 'client' },
+      50,
+    );
   });
 
   it('6. Recovers stale PROCESSING submission whose lease expired by resetting to PENDING and re-enqueueing', async () => {

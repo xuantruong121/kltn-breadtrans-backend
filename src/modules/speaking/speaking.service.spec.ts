@@ -274,6 +274,26 @@ describe('SpeakingService - Durable Submissions & Security', () => {
       ).rejects.toThrow('giới hạn chấm bài Speaking trong đề thi');
     });
 
+    it('a FAILED exam recording does not count toward the daily exam limit', async () => {
+      mockPrisma.speakingSubmission.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.speakingExercise.findUnique
+        .mockResolvedValueOnce({ id: 1 })
+        .mockResolvedValueOnce({ practiceSet: { scope: 'EXAM_INTERNAL' } });
+      mockPrisma.speakingSubmission.count.mockClear();
+      mockPrisma.speakingSubmission.count.mockResolvedValue(0);
+
+      await service
+        .submitAudio(1, 10, mockFile, 'idemp-key-failed-not-counted')
+        .catch(() => undefined);
+
+      // Never graded, so the system's failure does not use up the day's 33.
+      expect(mockPrisma.speakingSubmission.count).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ status: { not: 'FAILED' } }),
+        }),
+      );
+    });
+
     it('practice has no fixed daily count of its own: the plan guard bounds it (owner 2026-11-13)', async () => {
       mockPrisma.speakingSubmission.findUnique.mockResolvedValueOnce(null);
       mockPrisma.speakingExercise.findUnique.mockResolvedValueOnce({ id: 1 });

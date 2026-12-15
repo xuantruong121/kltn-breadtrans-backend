@@ -27,6 +27,7 @@ import { SpeakingQueueService } from './speaking-queue.service';
 import { LearnerProgressService } from '../learning-path/learner-progress.service';
 import { SpeakingPostProcessingService } from './speaking-post-processing.service';
 import { SpeakingEventPublisherService } from './speaking-event-publisher.service';
+import { refundGradingsForFailedSubmission } from './speaking-ai-quota-refund';
 
 const MAX_ATTEMPTS = 4;
 const RETRY_BACKOFF_MS = [
@@ -299,6 +300,7 @@ export class SpeakingProcessorService implements OnModuleDestroy {
           },
         });
         if (failed.count === 1) {
+          await this.giveBackGradings(submissionId);
           await this.publishEvent({
             type: SPEAKING_FAILED_EVENT,
             userId: existing.userId,
@@ -419,6 +421,7 @@ export class SpeakingProcessorService implements OnModuleDestroy {
         throw new UnrecoverableError(`INVALID_AUDIO: ${valErr.message}`);
       }
 
+      await this.giveBackGradings(submissionId);
       await this.publishEvent({
         type: SPEAKING_FAILED_EVENT,
         userId: existing.userId,
@@ -622,6 +625,19 @@ export class SpeakingProcessorService implements OnModuleDestroy {
   }
 
   /**
+   * A recording that ends FAILED was never graded: its daily AI grading and,
+   * during the free trial, the counted paid-level Speaking grading are given
+   * back (once per recording).
+   */
+  private async giveBackGradings(submissionId: number): Promise<void> {
+    await refundGradingsForFailedSubmission(
+      this.prisma as never,
+      this.pubRedis,
+      submissionId,
+    );
+  }
+
+  /**
    * Handles transient errors with exponential backoff and terminal failure transition.
    * Fenced by workerToken so stale workers cannot overwrite active or recovered jobs.
    */
@@ -656,6 +672,7 @@ export class SpeakingProcessorService implements OnModuleDestroy {
       });
 
       if (failResult.count === 1) {
+        await this.giveBackGradings(submissionId);
         await this.publishEvent({
           type: SPEAKING_FAILED_EVENT,
           userId,
