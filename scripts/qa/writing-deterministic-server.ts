@@ -237,7 +237,7 @@ const provider = {
   // Writing full draft (owner 2026-11-19): the last task is broken on purpose,
   // so the harness proves a bad task is dropped.
   suggestWritingFullDraft: async (input: {
-    kind: 'EMAIL' | 'TRANSLATION';
+    kind: 'EMAIL' | 'TRANSLATION' | 'SENTENCE' | 'PICTURE';
     count: number;
     topic: string;
   }) => ({
@@ -255,12 +255,18 @@ const provider = {
               hints: [{ vi: 'quyển sách', en: 'book' }],
               grammarTip: 'Danh từ số nhiều thêm "s".',
             }
-          : {
-              taskType: 'REQUEST',
-              prompt: `Write to your manager about request ${i + 1}.`,
-              wordRange: [60, 100],
-              explanation: 'Nêu rõ yêu cầu và lý do.',
-            },
+          : input.kind === 'SENTENCE' || input.kind === 'PICTURE'
+            ? {
+                prompt: `Viết một câu dùng hai từ ${i + 1}.`,
+                keywords: ['meeting', 'tomorrow'],
+                imageBrief: 'two people in a meeting room',
+              }
+            : {
+                taskType: 'REQUEST',
+                prompt: `Write to your manager about request ${i + 1}.`,
+                wordRange: [60, 100],
+                explanation: 'Nêu rõ yêu cầu và lý do.',
+              },
       ),
       input.kind === 'TRANSLATION'
         ? { prompt: 'Toi muon an pho.', acceptedAnswers: ['I want pho.'] }

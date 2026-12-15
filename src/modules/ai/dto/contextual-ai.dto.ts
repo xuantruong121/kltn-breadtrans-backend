@@ -19,6 +19,10 @@ import {
   SPEAKING_TASK_TYPES,
 } from '../../speaking/speaking-contract';
 import type { SpeakingTaskType } from '../../speaking/speaking-contract';
+import {
+  WRITING_DRAFT_KINDS,
+  type WritingDraftKind,
+} from '../../writing/writing-full-draft.logic';
 import { SPEAKING_DRAFT_TASK_TYPES } from '../speaking-draft.logic';
 import {
   LISTENING_FULL_DRAFT_MODES,
@@ -506,10 +510,8 @@ export class SuggestWritingFullDraftDto {
   })
   level: string;
 
-  @IsIn(['EMAIL', 'TRANSLATION'], {
-    message: 'AI chỉ soạn bài Viết email hoặc Dịch câu',
-  })
-  kind: 'EMAIL' | 'TRANSLATION';
+  @IsIn(WRITING_DRAFT_KINDS, { message: 'Dạng bài viết không hợp lệ' })
+  kind: WritingDraftKind;
 
   /** Items the draft already holds: a "Tạo câu khác" answer never repeats them (owner 2026-11-25). */
   @IsOptional()

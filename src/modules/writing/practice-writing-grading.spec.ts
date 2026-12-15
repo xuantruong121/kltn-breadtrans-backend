@@ -133,6 +133,34 @@ describe('practice writing grading (PRACTICE_WRITING_V1)', () => {
   });
 });
 
+describe('a "Viết câu" task written in the CMS has no authored rubric', () => {
+  const content = {
+    taskType: 'SENTENCE',
+    prompt: 'Viết một câu dùng cả hai từ.',
+    requiredKeywords: ['meeting', 'tomorrow'],
+  };
+
+  it('is graded on the seeded keyword-sentence scale, not as an e-mail', () => {
+    const task = practiceWritingTask(content, 'x')!;
+    expect(task.rubric).toEqual([
+      { key: 'grammar', max: 4 },
+      { key: 'taskCompletion', max: 4 },
+      { key: 'naturalness', max: 2 },
+    ]);
+    expect(task.requiredKeywords).toEqual(['meeting', 'tomorrow']);
+  });
+
+  it('keeps an authored rubric, and other task types still have none', () => {
+    expect(
+      practiceWritingTask({ ...content, rubric: { grammar: 3 } }, 'x')!.rubric,
+    ).toEqual([{ key: 'grammar', max: 3 }]);
+    expect(practiceWritingTask({ taskType: 'EMAIL' }, 'x')).toBeNull();
+    expect(
+      practiceWritingTask({ taskType: 'PICTURE_SENTENCE' }, 'x'),
+    ).toBeNull();
+  });
+});
+
 describe('picture writing ("Viết câu theo tranh")', () => {
   const content = {
     taskType: 'PICTURE_SENTENCE',

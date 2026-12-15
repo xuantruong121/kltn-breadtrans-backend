@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import {
   cleanWritingFullDraft,
+  type WritingDraftKind,
   type WritingFullDraft,
 } from '../writing/writing-full-draft.logic';
 import {
@@ -627,13 +628,13 @@ export class AiService {
     return this.aiEvaluator.suggestListeningQuestions(input);
   }
 
-  /** Email or "Dịch câu" tasks, each checked; none usable is a 422. */
+  /** Writing tasks of one form, each checked; none usable is a 422. */
   async suggestWritingFullDraft(input: {
     sourceText?: string;
     brief?: string;
     topic: string;
     level: string;
-    kind: 'EMAIL' | 'TRANSLATION';
+    kind: WritingDraftKind;
     count: number;
     avoid?: string[];
   }): Promise<WritingFullDraft> {

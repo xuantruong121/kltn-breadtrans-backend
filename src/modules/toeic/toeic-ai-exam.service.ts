@@ -3027,6 +3027,51 @@ export class ToeicAiExamService implements OnModuleInit, OnModuleDestroy {
     return audio;
   }
 
+  /**
+   * A photo for one "Viết theo tranh" task drafted by the AI, found the way the
+   * exam pictures are. The check is advice: the admin looks at the photo before
+   * the task is saved. `exclude` holds the photos they already turned down.
+   */
+  async findWritingTaskImage(
+    brief: string,
+    keywords: string[] = [],
+    exclude: string[] = [],
+  ) {
+    const image = await this.sourceExamImage(
+      `writing-practice/${randomUUID()}`,
+      brief,
+      1,
+      new Set(exclude),
+    ).catch((error) => {
+      this.logger.warn(`Writing task image not found: ${String(error)}`);
+      throw new ServiceUnavailableException(
+        'Chưa tìm được ảnh phù hợp. Thử lại hoặc tải ảnh lên.',
+      );
+    });
+    const check = await this.ai.validateImageSemantic({
+      taskType: 'WRITING_PICTURE',
+      imageBuffer: image.buffer,
+      mimeType: image.mimeType,
+      imageBrief: brief,
+      context: `Both must be visible: ${keywords.join(', ')}`,
+    });
+    const meta = image.metadata;
+    const credit = [meta.attribution ?? meta.author, meta.license]
+      .concat(meta.sourcePageUrl)
+      .filter(Boolean)
+      .join(' · ');
+    return {
+      url: image.url,
+      check: check.status,
+      ...(credit ? { credit } : {}),
+      ...(meta.providerAssetId
+        ? {
+            assetId: `${String(meta.provider)}:${String(meta.providerAssetId)}`,
+          }
+        : {}),
+    };
+  }
+
   private assertImage(buffer: Buffer, mimeType: string) {
     const dimensions = imageDimensions(buffer);
     if (
@@ -3297,8 +3342,13 @@ export class ToeicAiExamService implements OnModuleInit, OnModuleDestroy {
    * Photo libraries come first, then the Cloudflare image model, then Gemini
    * for a paid key. When all fail the question stays and the admin is told.
    */
-  private async sourceExamImage(scope: string, brief: string, part: number) {
-    const library = await this.imageFromLibrary(scope, brief);
+  private async sourceExamImage(
+    scope: string,
+    brief: string,
+    part: number,
+    exclude: ReadonlySet<string> = new Set(),
+  ) {
+    const library = await this.imageFromLibrary(scope, brief, exclude);
     if (library) return library;
     // Without a free generator every miss would spend a failed call.
     if (!this.ai.canGenerateExamImage())
@@ -3323,15 +3373,23 @@ export class ToeicAiExamService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Null when no library has a suitable image; the caller then falls back. */
-  private async imageFromLibrary(scope: string, brief: string) {
+  private async imageFromLibrary(
+    scope: string,
+    brief: string,
+    exclude: ReadonlySet<string>,
+  ) {
     for (const query of imageSearchQueries(brief)) {
-      const image = await this.imageForQuery(scope, query);
+      const image = await this.imageForQuery(scope, query, exclude);
       if (image) return image;
     }
     return null;
   }
 
-  private async imageForQuery(scope: string, query: string) {
+  private async imageForQuery(
+    scope: string,
+    query: string,
+    exclude: ReadonlySet<string>,
+  ) {
     let candidates: ImageSearchCandidate[];
     try {
       candidates = await this.imageSearch.search(query, { limit: 5 });
@@ -3339,6 +3397,9 @@ export class ToeicAiExamService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(`Image search failed for ${scope}: ${String(error)}`);
       return null;
     }
+    candidates = candidates.filter(
+      (row) => !exclude.has(`${row.provider}:${row.providerAssetId}`),
+    );
     const previews: Array<{
       candidate: ImageSearchCandidate;
       candidateId: string;

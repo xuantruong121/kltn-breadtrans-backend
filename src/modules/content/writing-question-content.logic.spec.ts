@@ -61,6 +61,21 @@ describe('writingQuestionContent', () => {
     expect(saved.requiredKeywords).toBeUndefined();
   });
 
+  it('keeps a photo credit only while the photo stays', () => {
+    const before = {
+      taskType: 'PICTURE_SENTENCE',
+      imageUrl: 'https://r2.test/a.png',
+      imageCredit: 'Tác giả · CC BY',
+    };
+    const save = (imageUrl: string) =>
+      writingQuestionContent(
+        { prompt: 'x', taskType: 'PICTURE_SENTENCE', imageUrl },
+        before,
+      );
+    expect(save(before.imageUrl).imageCredit).toBe('Tác giả · CC BY');
+    expect(save('https://r2.test/b.png').imageCredit).toBeUndefined();
+  });
+
   it('starts clean when the task type changes, so no other rubric grades it', () => {
     const saved = writingQuestionContent(
       { prompt: 'Viết một câu.', taskType: 'SENTENCE' },
