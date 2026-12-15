@@ -7,7 +7,9 @@ import { PlanPurchaseService } from './plan-purchase.service';
 /**
  * Every five minutes, closes purchases whose payment window passed without
  * payment (PlanPurchaseService.expireStalePurchases). Before this, an unpaid
- * purchase stayed "Chờ thanh toán" until the learner bought again.
+ * purchase stayed "Chờ thanh toán" until the learner bought again. The same
+ * round asks PayOS about orders still open (confirmPaidEarly), so a payment
+ * whose webhook was lost is confirmed within minutes.
  */
 @Injectable()
 export class StalePurchaseScheduler {
@@ -40,6 +42,14 @@ export class StalePurchaseScheduler {
       if (result.expired + result.paid + result.review + result.failed > 0) {
         this.logger.log(
           `stale_purchase_sweep expired=${result.expired} paid=${result.paid} review=${result.review} open=${result.open} failed=${result.failed}`,
+        );
+      }
+      // Orders still inside their window: a paid one whose webhook never
+      // came is confirmed now, not after the window and its grace.
+      const early = await this.purchases.confirmPaidEarly();
+      if (early.paid + early.review + early.failed > 0) {
+        this.logger.log(
+          `early_paid_check paid=${early.paid} review=${early.review} still=${early.still} failed=${early.failed}`,
         );
       }
     } catch (error) {

@@ -1,5 +1,9 @@
 import { ConflictException } from '@nestjs/common';
-import { PlanPaymentStatus, PlanPurchaseStatus } from '@prisma/client';
+import {
+  PayOSPaymentIntentStatus,
+  PlanPaymentStatus,
+  PlanPurchaseStatus,
+} from '@prisma/client';
 import { PlanPurchaseService } from './plan-purchase.service';
 import { StalePurchaseScheduler } from './stale-purchase.scheduler';
 
@@ -242,6 +246,139 @@ describe('PlanPurchaseService.expireStalePurchases', () => {
   });
 });
 
+/**
+ * The same five-minute sweep also asks PayOS about orders still inside their
+ * window, so a learner who paid and closed the page does not wait for the
+ * window and its grace to pass when the webhook never arrived.
+ */
+describe('PlanPurchaseService.confirmPaidEarly', () => {
+  const now = new Date('2026-11-05T05:00:00.000Z');
+
+  const setup = (options: {
+    synchronize?: jest.Mock;
+    payosEnabled?: boolean;
+    afterSync?: PlanPaymentStatus;
+    orders?: bigint[];
+  }) => {
+    const prisma = {
+      planPurchase: {
+        findMany: jest.fn().mockResolvedValue(
+          (options.orders ?? [BigInt(1762318800031)]).map((orderCode, i) => ({
+            id: 31 + i,
+            payment: { payosIntent: { orderCode } },
+          })),
+        ),
+        findUnique: jest.fn().mockResolvedValue({
+          payment: {
+            status: options.afterSync ?? PlanPaymentStatus.CONFIRMED,
+          },
+        }),
+      },
+    };
+    const payos = {
+      isEnabled: jest.fn().mockReturnValue(options.payosEnabled ?? true),
+      synchronize:
+        options.synchronize ??
+        jest.fn().mockResolvedValue({ status: PayOSPaymentIntentStatus.PAID }),
+    };
+    const service = new PlanPurchaseService(
+      prisma as never,
+      {} as never,
+      payos as never,
+    );
+    return { service, prisma, payos };
+  };
+
+  it('selects open PayOS orders older than two minutes that nobody asked PayOS about in the last minute', async () => {
+    const { service, prisma } = setup({});
+
+    await service.confirmPaidEarly(now);
+
+    expect(prisma.planPurchase.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          status: PlanPurchaseStatus.PENDING_PAYMENT,
+          payment: {
+            status: PlanPaymentStatus.PENDING,
+            paymentIntentExpiresAt: {
+              gte: new Date('2026-11-05T04:50:00.000Z'),
+            },
+            payosIntent: {
+              status: {
+                in: [
+                  PayOSPaymentIntentStatus.PENDING,
+                  PayOSPaymentIntentStatus.PROCESSING,
+                ],
+              },
+              createdAt: { lt: new Date('2026-11-05T04:58:00.000Z') },
+              OR: [
+                { lastSyncedAt: null },
+                { lastSyncedAt: { lt: new Date('2026-11-05T04:59:00.000Z') } },
+              ],
+            },
+          },
+        },
+      }),
+    );
+  });
+
+  it('counts an order PayOS reports paid, which synchronize has already confirmed', async () => {
+    const { service, payos } = setup({});
+
+    const result = await service.confirmPaidEarly(now);
+
+    expect(payos.synchronize).toHaveBeenCalledWith(1762318800031);
+    expect(result).toEqual({ paid: 1, review: 0, still: 0, failed: 0 });
+  });
+
+  it('counts a paid order that synchronize held for an admin as review', async () => {
+    const { service } = setup({ afterSync: PlanPaymentStatus.REVIEW_REQUIRED });
+
+    const result = await service.confirmPaidEarly(now);
+
+    expect(result).toEqual({ paid: 0, review: 1, still: 0, failed: 0 });
+  });
+
+  it('leaves an order PayOS says is not paid yet exactly as it is', async () => {
+    const { service, prisma } = setup({
+      synchronize: jest
+        .fn()
+        .mockResolvedValue({ status: PayOSPaymentIntentStatus.PENDING }),
+    });
+
+    const result = await service.confirmPaidEarly(now);
+
+    expect(result).toEqual({ paid: 0, review: 0, still: 1, failed: 0 });
+    expect(prisma.planPurchase.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('goes on with the next order when PayOS cannot be reached for one', async () => {
+    const synchronize = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('ECONNRESET'))
+      .mockResolvedValueOnce({ status: PayOSPaymentIntentStatus.PAID });
+    const { service } = setup({
+      synchronize,
+      orders: [BigInt(1), BigInt(2)],
+    });
+
+    const result = await service.confirmPaidEarly(now);
+
+    expect(synchronize).toHaveBeenCalledTimes(2);
+    expect(result).toEqual({ paid: 1, review: 0, still: 0, failed: 1 });
+  });
+
+  it('asks nothing while PayOS is not configured', async () => {
+    const { service, prisma, payos } = setup({ payosEnabled: false });
+
+    const result = await service.confirmPaidEarly(now);
+
+    expect(prisma.planPurchase.findMany).not.toHaveBeenCalled();
+    expect(payos.synchronize).not.toHaveBeenCalled();
+    expect(result).toEqual({ paid: 0, review: 0, still: 0, failed: 0 });
+  });
+});
+
 describe('PlanPurchaseService.holdPaidPurchaseForReview', () => {
   const run = async (
     status: PlanPurchaseStatus,
@@ -326,6 +463,8 @@ describe('PlanPurchaseService.holdPaidPurchaseForReview', () => {
 });
 
 describe('StalePurchaseScheduler', () => {
+  const noEarly = { paid: 0, review: 0, still: 0, failed: 0 };
+
   afterEach(() => {
     delete process.env.STALE_PURCHASE_SWEEP_ENABLED;
   });
@@ -340,6 +479,7 @@ describe('StalePurchaseScheduler', () => {
               resolve({ expired: 0, paid: 0, review: 0, open: 0, failed: 0 });
           }),
       ),
+      confirmPaidEarly: jest.fn().mockResolvedValue(noEarly),
     };
     const scheduler = new StalePurchaseScheduler(purchases as never);
 
@@ -353,10 +493,38 @@ describe('StalePurchaseScheduler', () => {
 
   it('can be switched off', async () => {
     process.env.STALE_PURCHASE_SWEEP_ENABLED = 'false';
-    const purchases = { expireStalePurchases: jest.fn() };
+    const purchases = {
+      expireStalePurchases: jest.fn(),
+      confirmPaidEarly: jest.fn(),
+    };
 
     await new StalePurchaseScheduler(purchases as never).sweep();
 
     expect(purchases.expireStalePurchases).not.toHaveBeenCalled();
+    expect(purchases.confirmPaidEarly).not.toHaveBeenCalled();
+  });
+
+  it('asks PayOS about open orders in the same round, after closing the stale ones', async () => {
+    const order: string[] = [];
+    const purchases = {
+      expireStalePurchases: jest.fn(() => {
+        order.push('expire');
+        return Promise.resolve({
+          expired: 0,
+          paid: 0,
+          review: 0,
+          open: 0,
+          failed: 0,
+        });
+      }),
+      confirmPaidEarly: jest.fn(() => {
+        order.push('early');
+        return Promise.resolve(noEarly);
+      }),
+    };
+
+    await new StalePurchaseScheduler(purchases as never).sweep();
+
+    expect(order).toEqual(['expire', 'early']);
   });
 });
