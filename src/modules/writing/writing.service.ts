@@ -1343,7 +1343,12 @@ Task: ${instructions}`
       'NX',
     );
     if (!locked)
-      throw new ConflictException('Bài này đang được chấm, hãy chờ giây lát');
+      throw new ConflictException({
+        statusCode: 409,
+        // The page waits and asks again; it tells this 409 from the others.
+        error: 'ATTEMPT_IN_PROGRESS',
+        message: 'Bài này đang được chấm, hãy chờ giây lát',
+      });
     try {
       // The other request may have stored this attempt while we waited.
       const sentAgain = await earlier();

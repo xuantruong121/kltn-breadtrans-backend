@@ -138,6 +138,10 @@ describe('Writing AI allowance', () => {
     const { redis, submit } = setup({ lockHeld: true });
 
     await expect(submit()).rejects.toBeInstanceOf(ConflictException);
+    // The page tells this 409 from other ones and waits for the result.
+    await expect(submit()).rejects.toMatchObject({
+      response: { statusCode: 409, error: 'ATTEMPT_IN_PROGRESS' },
+    });
 
     expect(redis.set).toHaveBeenCalledWith(
       expect.stringContaining(ATTEMPT),

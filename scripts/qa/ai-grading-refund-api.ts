@@ -8,7 +8,9 @@
  * - the sample voice costs none;
  * - with none left, an earlier answer sent again still returns its grade and a
  *   new answer is refused (429), and the count stays where it was;
- * - five requests at once for one attempt cost one grading and grade once.
+ * - five requests at once for one attempt cost one grading and grade once;
+ * - a request the guard refuses (a route that still uses it) leaves the count
+ *   where it was.
  *   (A failed TOEIC explanation is covered by a unit test: the harness AI
  *   always answers it.)
  * The count is read from the harness Redis (container harness-redis).
@@ -210,6 +212,27 @@ async function main() {
     DB,
   )[0][0];
   check('and stores one answer', Number(stored) === 1, `(stored ${stored})`);
+
+  // A route that still goes through the guard: refused at 10/10, count stays.
+  setUsed(learner.userId, 10);
+  for (let i = 0; i < 3; i += 1) {
+    const explained = await call(
+      'POST',
+      '/ai/explain-toeic-error/1',
+      learner.token,
+      { questionContent: {}, userAnswer: 'A', correctAnswer: 'B' },
+    );
+    check(
+      `a refused explanation #${i + 1} gets 429`,
+      explained.status === 429,
+      `(status ${explained.status})`,
+    );
+  }
+  check(
+    'and three refusals leave the count at 10',
+    used(learner.userId) === 10,
+    `(used ${used(learner.userId)})`,
+  );
 
   console.log(`\nai-grading-refund failures: ${failureCount()}`);
   process.exit(failureCount() ? 1 : 0);

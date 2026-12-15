@@ -117,12 +117,14 @@ describe('AiRateLimitGuard on Speaking Endpoints', () => {
   let mockRedis: {
     incr: jest.Mock;
     expire: jest.Mock;
+    decr: jest.Mock;
   };
 
   beforeEach(() => {
     mockRedis = {
       incr: jest.fn(),
       expire: jest.fn(),
+      decr: jest.fn(),
     };
     guard = new AiRateLimitGuard(mockRedis as any);
   });
@@ -162,6 +164,8 @@ describe('AiRateLimitGuard on Speaking Endpoints', () => {
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
+    // Each refused request puts the count back.
+    expect(mockRedis.decr).toHaveBeenCalledTimes(2);
   });
 
   it('ADMIN bypasses quota counter', async () => {

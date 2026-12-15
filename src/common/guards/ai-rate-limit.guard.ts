@@ -122,7 +122,12 @@ export class AiRateLimitGuard implements CanActivate {
       res.setHeader('X-AI-Quota-Remaining', Math.max(0, limit - count));
     }
 
-    if (count > limit) throw aiQuotaExhausted(planCode, limit, count);
+    if (count > limit) {
+      // A refused request used nothing: the count goes back, or a later
+      // give-back would leave the learner one grading short.
+      await returnAiGrading(this.redis, key);
+      throw aiQuotaExhausted(planCode, limit, count);
+    }
     (req as AiGradedRequest).giveBackAiGrading = () =>
       returnAiGrading(this.redis, key);
 

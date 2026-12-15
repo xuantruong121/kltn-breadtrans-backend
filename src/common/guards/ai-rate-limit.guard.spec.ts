@@ -12,6 +12,7 @@ describe('AiRateLimitGuard', () => {
     const redis = {
       incr: jest.fn().mockResolvedValue(options.used),
       expire: jest.fn(),
+      decr: jest.fn(),
     };
     const subscriptions = {
       planCodeFor: jest.fn().mockResolvedValue(options.plan ?? 'FREE'),
@@ -112,6 +113,19 @@ describe('AiRateLimitGuard', () => {
     expect(await guard.canActivate(context)).toBe(true);
     expect(redis.incr).not.toHaveBeenCalled();
     expect(subscriptions.planCodeFor).not.toHaveBeenCalled();
+  });
+
+  it('puts the count back when it refuses a request, and only then', async () => {
+    const over = setup({ used: 11 });
+    await status(over.guard.canActivate(over.context));
+    expect(over.redis.decr).toHaveBeenCalledTimes(1);
+    expect(over.redis.decr).toHaveBeenCalledWith(
+      over.redis.incr.mock.calls[0][0],
+    );
+
+    const within = setup({ used: 10 });
+    await within.guard.canActivate(within.context);
+    expect(within.redis.decr).not.toHaveBeenCalled();
   });
 
   it('leaves the request a way to give a taken grading back', async () => {
