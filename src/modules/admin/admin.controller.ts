@@ -27,6 +27,7 @@ import { AuthService } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { AuditView } from '../../common/decorators/audit-view.decorator';
 import { Role, TopicCategory } from '@prisma/client';
 import { CreateUserDto, UpdateUserDto } from './dto/admin-user.dto';
 import {
@@ -78,12 +79,14 @@ export class AdminController {
   }
 
   @Get('users')
+  @AuditView()
   @ApiOperation({ summary: 'Lay danh sach tat ca nguoi dung' })
   getAllUsers(@Query('role') role?: string) {
     return this.adminService.getAllUsers(role);
   }
 
   @Get('users/:id/learning-tracking')
+  @AuditView()
   @ApiOperation({
     summary: 'Admin xem tổng quan học tập của một học viên',
   })
@@ -92,6 +95,7 @@ export class AdminController {
   }
 
   @Get('users/:id/learning-tracking/:section')
+  @AuditView()
   @ApiOperation({
     summary: 'Admin xem một trang của một mục trong hồ sơ học viên',
   })

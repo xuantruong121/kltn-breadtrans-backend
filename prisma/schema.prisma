@@ -212,6 +212,7 @@ model User {
   notifications                   Notification[]
   subscriptions                   Subscription[]
   subscriptionEventsActed         SubscriptionEvent[]              @relation("SubscriptionEventActor")
+  adminAuditLogs                  AdminAuditLog[]                  @relation("AdminAuditActor")
   planPurchases                   PlanPurchase[]
   promoCodes                      PromoCode[]
   promoRedemptions                PromoRedemption[]
@@ -2965,4 +2966,30 @@ model LearnerMistakeIngest {
   createdAt DateTime @default(now())
 
   @@unique([userId, kind, sourceId])
+}
+
+/// One write an admin made on an admin-only route (or a view of learners'
+/// personal data), kept append-only: no route edits or deletes it. `body` and
+/// `params` are the redacted copies (common/audit/redact.ts).
+model AdminAuditLog {
+  id         Int      @id @default(autoincrement())
+  createdAt  DateTime @default(now())
+  actorId    Int?
+  actor      User?    @relation("AdminAuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  /// The admin's e-mail at that moment, so the row still says who after the account is gone.
+  actorEmail String   @db.VarChar(255)
+  method     String   @db.VarChar(8)
+  /// The route template, e.g. /admin/users/:id
+  route      String   @db.VarChar(255)
+  params     Json?
+  body       Json?
+  /// HTTP status the admin got.
+  status     Int
+  ip         String?  @db.VarChar(64)
+  userAgent  String?  @db.VarChar(255)
+  requestId  String?  @db.VarChar(64)
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([route, createdAt])
 }
