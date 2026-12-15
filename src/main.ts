@@ -13,6 +13,7 @@ import { TransformInterceptor } from './common/interceptors/transform.intercepto
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { applyHttpSecurity } from './common/http/security';
 import { answerFavicon } from './common/http/favicon';
+import { buildCorsOptions } from './common/http/cors';
 
 function startPhase812RuntimeMetrics() {
   if (process.env.PHASE812_RUNTIME_METRICS !== 'true') return;
@@ -90,39 +91,8 @@ async function bootstrap() {
   }
 
   // ─── CORS Configuration ───────────────────────────────────────────────────
-  // Development: mở toàn bộ để dễ test (localhost, tunnel URL, Vercel preview...)
-  // Production: chỉ cho phép các origin trong CORS_ORIGIN (phân cách bởi dấu phẩy)
-  const isDev = process.env.NODE_ENV !== 'production';
-
-  if (isDev) {
-    // Mở toàn bộ trong development — không cần quan tâm origin
-    app.enableCors({ origin: true, credentials: true });
-  } else {
-    // Production: whitelist từ biến môi trường CORS_ORIGIN
-    // Ví dụ CORS_ORIGIN=https://breadtrans.vercel.app,https://app.breadtrans.edu.vn
-    const allowedOrigins = (process.env.CORS_ORIGIN ?? '')
-      .split(',')
-      .map((o) => o.trim())
-      .filter(Boolean);
-
-    app.enableCors({
-      origin: (
-        origin: string | undefined,
-        callback: (err: Error | null, allow?: boolean) => void,
-      ) => {
-        // Cho phép request không có origin (Postman, mobile app, server-to-server)
-        if (!origin) return callback(null, true);
-        if (allowedOrigins.includes(origin)) {
-          callback(null, true);
-        } else {
-          callback(new Error(`Origin "${origin}" not allowed by CORS policy`));
-        }
-      },
-      credentials: true,
-      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
-    });
-  }
+  // Development opens every origin; production uses CORS_ORIGIN (common/http/cors.ts).
+  app.enableCors(buildCorsOptions());
 
   startPhase812RuntimeMetrics();
 
