@@ -556,6 +556,7 @@ export class AdminService {
         role: true,
         createdAt: true,
         lastLoginAt: true,
+        anonymizedAt: true,
         profile: { select: { fullName: true, avatar: true, phone: true } },
         stats: {
           select: {
@@ -613,6 +614,9 @@ export class AdminService {
         role: user.role,
         createdAt: user.createdAt,
         lastLoginAt: user.lastLoginAt,
+        // Set on the shell an account purge leaves behind (orders, payments and
+        // the ledger move to it); the admin page shows it as a deleted account.
+        anonymizedAt: user.anonymizedAt,
         profile: user.profile,
       },
       pageSizes: TRACKING_PAGE_SIZE,

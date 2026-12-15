@@ -1,11 +1,13 @@
 /**
  * Sign-in across tabs of one browser, on the disposable harness.
  *
- * Without "Ghi nhớ đăng nhập" the session is kept per tab (sessionStorage).
- * A tab opened later ("Open in new tab") gets the session from an open tab
- * and stays signed in; a sign-out in one tab ends the account in the other;
- * once every tab is closed, a new tab is signed out, as "not remembered"
- * promises.
+ * Since 2026-11-14 the access token lives in memory only and the browser
+ * keeps just who is signed in (localStorage, key auth-storage-junior, no
+ * token); the HttpOnly refresh cookie decides whether the session is alive.
+ * Without "Ghi nhớ đăng nhập" that cookie ends with the browser session, so:
+ * a tab opened later ("Open in new tab") renews from the cookie and stays
+ * signed in; a sign-out in one tab ends the account in the other; once every
+ * tab is closed, a new tab is signed out, as "not remembered" promises.
  *
  * Usage: npx ts-node --transpile-only scripts/qa/auth-tab-session-browser.ts
  */
@@ -29,11 +31,21 @@ async function main() {
   await first.click('#email-login-panel button[type="submit"]');
   await first.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 60_000, waitUntil: 'commit' });
   await first.waitForTimeout(1500);
-  const kept = await first.evaluate(() => ({
-    session: !!window.sessionStorage.getItem('auth-storage-junior'),
-    local: !!window.localStorage.getItem('auth-storage-junior'),
-  }));
-  check('the session is kept for this tab only', kept.session && !kept.local, JSON.stringify(kept));
+  const kept = await first.evaluate(() => {
+    const raw = window.localStorage.getItem('auth-storage-junior');
+    const state = raw ? JSON.parse(raw)?.state : null;
+    return {
+      session: !!window.sessionStorage.getItem('auth-storage-junior'),
+      local: !!raw,
+      email: state?.user?.email ?? null,
+      hasToken: !!(state && ('accessToken' in state || 'refreshToken' in state)),
+    };
+  });
+  check(
+    'the browser stores who is signed in, and no token, in localStorage only',
+    kept.local && !kept.session && kept.email === learner.email && !kept.hasToken,
+    JSON.stringify(kept),
+  );
 
   // "Open in new tab": a fresh tab of the same browser, empty sessionStorage.
   const second = await context.newPage();
@@ -41,15 +53,15 @@ async function main() {
   await second.waitForTimeout(2500);
   check('a new tab opened on /hub stays signed in', !new URL(second.url()).pathname.startsWith('/login'), second.url());
   const adopted = await second.evaluate(() => {
-    const raw = window.sessionStorage.getItem('auth-storage-junior');
+    const raw = window.localStorage.getItem('auth-storage-junior');
     return raw ? JSON.parse(raw)?.state?.user?.email : null;
   });
-  check('the new tab holds the same account, for this tab only', adopted === learner.email, String(adopted));
+  check('the new tab holds the same account', adopted === learner.email, String(adopted));
 
   // Sign out in the first tab: the second follows.
   await first.evaluate(() => window.dispatchEvent(new Event('breadtrans:logout')));
   await second.waitForTimeout(2000);
-  const after = await second.evaluate(() => window.sessionStorage.getItem('auth-storage-junior'));
+  const after = await second.evaluate(() => window.localStorage.getItem('auth-storage-junior'));
   const signedOut = !after || JSON.parse(after)?.state?.user === null;
   check('a sign-out in one tab signs the other tab out', signedOut, String(after).slice(0, 80));
 
