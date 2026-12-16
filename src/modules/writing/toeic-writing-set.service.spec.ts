@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { QuizPublicationStatus, QuizType } from '@prisma/client';
 import { ToeicWritingSetService } from './toeic-writing-set.service';
 import { TOEIC_WRITING_SLOT_CONTRACT } from './toeic-writing-set.contract';
@@ -91,5 +91,64 @@ describe('ToeicWritingSetService', () => {
       BadRequestException,
     );
     expect(db.quiz.findUnique).not.toHaveBeenCalled();
+  });
+
+  describe('unpublish', () => {
+    const txWith = (history: { attempt?: boolean; submission?: boolean }) => {
+      const tx: any = {
+        $queryRaw: jest.fn(),
+        toeicWritingSet: {
+          findUnique: jest.fn().mockResolvedValue(set),
+          update: jest
+            .fn()
+            .mockResolvedValue({ ...set, publicationStatus: 'DRAFT' }),
+        },
+        toeicAssessmentAttempt: {
+          findFirst: jest
+            .fn()
+            .mockResolvedValue(history.attempt ? { id: 1 } : null),
+        },
+        submission: {
+          findFirst: jest
+            .fn()
+            .mockResolvedValue(history.submission ? { id: 1 } : null),
+        },
+      };
+      const db: any = {
+        ...tx,
+        $transaction: (work: (client: any) => unknown) => work(tx),
+      };
+      return { tx, service: new ToeicWritingSetService(db) };
+    };
+
+    it('refuses when an exam using the set has a learner attempt', async () => {
+      const { tx, service } = txWith({ attempt: true });
+
+      await expect(service.unpublish(901)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(tx.toeicWritingSet.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses when a task of the set has a submission', async () => {
+      const { tx, service } = txWith({ submission: true });
+
+      await expect(service.unpublish(901)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(tx.toeicWritingSet.update).not.toHaveBeenCalled();
+    });
+
+    it('returns a set nobody has worked on to draft', async () => {
+      const { tx, service } = txWith({});
+
+      await expect(service.unpublish(901)).resolves.toMatchObject({
+        publicationStatus: 'DRAFT',
+      });
+      expect(tx.toeicWritingSet.update).toHaveBeenCalledWith({
+        where: { id: 901 },
+        data: { publicationStatus: QuizPublicationStatus.DRAFT },
+      });
+    });
   });
 });
