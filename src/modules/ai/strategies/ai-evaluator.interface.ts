@@ -121,6 +121,8 @@ export interface IAIEvaluator {
     timeoutMs?: number;
     /** false: a timeout ends the call instead of trying another key. */
     failoverOnTimeout?: boolean;
+    /** A PNG, JPEG or WebP the model must see; unreadable means the call throws. */
+    imageUrl?: string;
   }): Promise<{ text: string; model: string }>;
 
   /**

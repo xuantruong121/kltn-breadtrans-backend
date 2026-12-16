@@ -372,12 +372,16 @@ Không dùng emoji.`;
     /** Per-call deadline and timeout policy; defaults keep the shared behaviour. */
     timeoutMs?: number;
     failoverOnTimeout?: boolean;
+    imageUrl?: string;
   }): Promise<{ text: string; model: string }> {
     if (!this.hasKeys()) {
       const error = new Error('Gemini credentials are not configured');
       (error as Error & { code?: string }).code = 'PROVIDER_NOT_CONFIGURED';
       throw error;
     }
+    const imageParts = input.imageUrl
+      ? [await this.fetchImagePart(input.imageUrl)]
+      : [];
     let modelName = 'unknown';
     const result = await this.executeWithRotation(
       (model, signal) => {
@@ -385,7 +389,12 @@ Không dùng emoji.`;
         return model.generateContent(
           {
             systemInstruction: input.systemInstruction,
-            contents: [{ role: 'user', parts: [{ text: input.prompt }] }],
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: input.prompt }, ...imageParts],
+              },
+            ],
             generationConfig: {
               responseMimeType: 'application/json',
               responseSchema: input.responseSchema as never,
@@ -1491,6 +1500,19 @@ Use only visible facts. Reject images that are blurry, abstract, text-heavy, bra
       );
       throw new Error('Lỗi khi chấm điểm Writing Part 1');
     }
+  }
+
+  private async fetchImagePart(imageUrl: string) {
+    const response = await fetch(imageUrl, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok)
+      throw new Error(`Image fetch failed with HTTP ${response.status}`);
+    const buffer = Buffer.from(await response.arrayBuffer());
+    const mimeType = this.detectImageMimeType(buffer);
+    if (!mimeType)
+      throw new Error('Image is not a supported PNG, JPEG, or WebP image');
+    return { inlineData: { data: buffer.toString('base64'), mimeType } };
   }
 
   private detectImageMimeType(buffer: Buffer): string | null {

@@ -37,6 +37,8 @@ export type SpeakingContentTask = {
   taskType: string | null;
   /** The question, the opinion prompt or the picture instruction. */
   targetText: string;
+  /** The picture of a describe-picture task; sent to the model with the answer. */
+  imageUrl?: string | null;
   /** The schedule, notice or table of a respond-using-information task. */
   stimulus?: { title: string | null; content: string | null } | null;
 };
@@ -68,6 +70,30 @@ export const SPEAKING_CONTENT_SCHEMA = {
   required: ['taskRelevance', 'contentScore', 'grammar', 'comment'],
 };
 
+/** The highest content score of a description with a claim the picture contradicts. */
+export const PICTURE_MISMATCH_CONTENT_MAX = 6;
+
+/**
+ * With a picture the model first says what it sees and which claims of the
+ * answer are not in it (propertyOrdering keeps them before the score): asked
+ * for the score alone it gave 9 and 10 to a description of another action in
+ * the same room (checked 2026-12-16).
+ */
+const SPEAKING_PICTURE_CONTENT_SCHEMA = {
+  type: 'object',
+  properties: {
+    pictureShows: { type: 'string' },
+    mismatches: { type: 'array', items: { type: 'string' } },
+    ...SPEAKING_CONTENT_SCHEMA.properties,
+  },
+  required: ['pictureShows', 'mismatches', ...SPEAKING_CONTENT_SCHEMA.required],
+  propertyOrdering: [
+    'pictureShows',
+    'mismatches',
+    ...Object.keys(SPEAKING_CONTENT_SCHEMA.properties),
+  ],
+};
+
 const TASK_GUIDE: Record<string, string> = {
   RESPOND_TO_QUESTION:
     'The learner answers a spoken question. ON_TASK: the answer gives the information the question asks for (any plausible answer counts; there is no fixed right answer).',
@@ -78,6 +104,16 @@ const TASK_GUIDE: Record<string, string> = {
   RESPOND_USING_INFORMATION:
     'The learner answers a question using the information given. ON_TASK: the answer uses that information correctly.',
 };
+
+/** Guide for a describe-picture task whose picture goes with the request. */
+const DESCRIBE_ATTACHED_PICTURE_GUIDE = [
+  'The learner describes the attached picture. The task text is only the instruction and is never evidence of what the picture shows.',
+  'First fill pictureShows: one English sentence with the number of people, the main action and the place, from the picture alone. Then fill mismatches: every person, count or action the answer claims that is false for this picture, one short item each; leave it empty only when nothing the answer says is false. Something the answer leaves out is not a mismatch.',
+  'ON_TASK: the answer gets the main action right and claims no person or action that is absent from the picture; details may be left out.',
+  'PARTIAL, contentScore at most 6: the right kind of place, but the main action is missing or wrong, or the answer claims a person or action that is not in the picture, or it is too general to tell this picture from another one in the same place.',
+  'OFF_TOPIC: a different scene, or the answer only repeats the instruction.',
+  'When a claim does not match the picture, the comment says which one and what the picture shows instead.',
+].join(' ');
 
 /** The request to send to the model for one answer. */
 export function buildSpeakingContentRequest(
@@ -90,7 +126,12 @@ export function buildSpeakingContentRequest(
         content: task.stimulus.content.trim(),
       }
     : null;
+  const imageUrl =
+    task.taskType === 'DESCRIBE_PICTURE'
+      ? task.imageUrl || undefined
+      : undefined;
   return {
+    ...(imageUrl ? { imageUrl } : {}),
     systemInstruction: [
       'You grade the CONTENT of a short spoken English answer by a Vietnamese learner (beginner to intermediate) in a practice app.',
       'Pronunciation is graded elsewhere: ignore accent and ignore small transcription slips.',
@@ -103,15 +144,20 @@ export function buildSpeakingContentRequest(
     ].join(' '),
     prompt: JSON.stringify({
       taskType: task.taskType,
-      guide: TASK_GUIDE[task.taskType ?? ''] ?? TASK_GUIDE.RESPOND_TO_QUESTION,
+      guide: imageUrl
+        ? DESCRIBE_ATTACHED_PICTURE_GUIDE
+        : (TASK_GUIDE[task.taskType ?? ''] ?? TASK_GUIDE.RESPOND_TO_QUESTION),
       task: task.targetText,
       information: stimulus,
       learnerTranscript: transcript,
     }),
-    responseSchema: SPEAKING_CONTENT_SCHEMA,
+    responseSchema: imageUrl
+      ? SPEAKING_PICTURE_CONTENT_SCHEMA
+      : SPEAKING_CONTENT_SCHEMA,
     temperature: 0.1,
+    // A picture call is slower; a second key after a timeout would outlast the job.
     timeoutMs: 20_000,
-    failoverOnTimeout: true,
+    failoverOnTimeout: !imageUrl,
   };
 }
 
@@ -158,9 +204,14 @@ export function parseSpeakingContentGrade(
   } catch {
     return { status: 'UNAVAILABLE', reason: 'NOT_JSON' };
   }
-  const relevance = data.taskRelevance as ContentRelevance;
-  if (!CONTENT_RELEVANCE.includes(relevance))
+  const claimed = data.taskRelevance as ContentRelevance;
+  if (!CONTENT_RELEVANCE.includes(claimed))
     return { status: 'UNAVAILABLE', reason: 'RELEVANCE_MISSING' };
+  // Only a picture grade carries mismatches; the code applies their limit.
+  const mismatched =
+    Array.isArray(data.mismatches) &&
+    data.mismatches.some((m) => typeof m === 'string' && m.trim());
+  const relevance = mismatched && claimed === 'ON_TASK' ? 'PARTIAL' : claimed;
   const raw = Number(data.contentScore);
   if (!Number.isFinite(raw) || raw < 0 || raw > 10)
     return { status: 'UNAVAILABLE', reason: 'SCORE_OUT_OF_RANGE' };
@@ -168,7 +219,11 @@ export function parseSpeakingContentGrade(
   if (comment.length < 10 || !hasVietnameseDiacritics(comment))
     return { status: 'UNAVAILABLE', reason: 'COMMENT_MISSING' };
   const graded = Math.round(
-    relevance === 'OFF_TOPIC' ? Math.min(raw, OFF_TOPIC_CONTENT_MAX) : raw,
+    relevance === 'OFF_TOPIC'
+      ? Math.min(raw, OFF_TOPIC_CONTENT_MAX)
+      : mismatched
+        ? Math.min(raw, PICTURE_MISMATCH_CONTENT_MAX)
+        : raw,
   );
   const grammar = GRAMMAR_LEVELS.includes(data.grammar as GrammarLevel)
     ? (data.grammar as GrammarLevel)

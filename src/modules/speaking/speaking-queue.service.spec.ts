@@ -55,7 +55,7 @@ describe('SpeakingQueueService & Config', () => {
     expect(defaultConfig.concurrency).toBe(1);
     expect(defaultConfig.rateLimitMax).toBe(1);
     expect(defaultConfig.rateLimitDurationMs).toBe(1000);
-    expect(defaultConfig.jobTimeoutMs).toBe(20000);
+    expect(defaultConfig.jobTimeoutMs).toBe(45000);
 
     // Clamping invalid / out-of-range values
     process.env.SPEAKING_WORKER_CONCURRENCY = '999'; // exceeds max 20
@@ -67,7 +67,7 @@ describe('SpeakingQueueService & Config', () => {
     expect(clampedConfig.concurrency).toBe(1);
     expect(clampedConfig.rateLimitMax).toBe(1);
     expect(clampedConfig.rateLimitDurationMs).toBe(1000);
-    expect(clampedConfig.jobTimeoutMs).toBe(20000);
+    expect(clampedConfig.jobTimeoutMs).toBe(45000);
 
     // Valid custom config
     process.env.SPEAKING_WORKER_CONCURRENCY = '5';

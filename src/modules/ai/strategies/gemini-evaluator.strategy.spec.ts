@@ -141,6 +141,61 @@ describe('GeminiEvaluatorStrategy Writing Part 1 routing', () => {
   });
 });
 
+describe('GeminiEvaluatorStrategy structured JSON with a picture', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  const setup = () => {
+    const strategy = new GeminiEvaluatorStrategy() as any;
+    const generateContent = jest
+      .fn()
+      .mockResolvedValue({ response: { text: () => '{}' } });
+    strategy.hasKeys = () => true;
+    strategy.recordUsage = jest.fn();
+    strategy.executeWithRotation = jest.fn((run) =>
+      run({ model: 'test', generateContent }, undefined),
+    );
+    return { strategy, generateContent };
+  };
+  const input = {
+    systemInstruction: 's',
+    prompt: 'p',
+    responseSchema: {},
+    imageUrl: 'https://example.test/office.jpg',
+  };
+
+  it('attaches the picture bytes next to the prompt', async () => {
+    const { strategy, generateContent } = setup();
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      arrayBuffer: () =>
+        Promise.resolve(new Uint8Array([0xff, 0xd8, 0xff]).buffer),
+    }) as any;
+    await strategy.generateStructuredJson(input);
+    expect(generateContent.mock.calls[0][0].contents[0].parts).toEqual([
+      { text: 'p' },
+      {
+        inlineData: {
+          data: Buffer.from([0xff, 0xd8, 0xff]).toString('base64'),
+          mimeType: 'image/jpeg',
+        },
+      },
+    ]);
+  });
+
+  it('throws instead of grading blind when the picture cannot be read', async () => {
+    const { strategy, generateContent } = setup();
+    global.fetch = jest
+      .fn()
+      .mockResolvedValue({ ok: false, status: 404 }) as any;
+    await expect(strategy.generateStructuredJson(input)).rejects.toThrow(/404/);
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+});
+
 describe('GeminiEvaluatorStrategy Part 1 vision contracts', () => {
   const createStrategy = (response: unknown) => {
     const strategy = new GeminiEvaluatorStrategy() as any;
