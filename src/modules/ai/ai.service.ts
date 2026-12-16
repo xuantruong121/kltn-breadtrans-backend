@@ -211,6 +211,7 @@ export class AiService {
 
   /** See IAIEvaluator.generateStructuredJson: throws on every failure. */
   async generateStructuredJson(input: {
+    imageUrl?: string;
     systemInstruction: string;
     prompt: string;
     responseSchema: unknown;

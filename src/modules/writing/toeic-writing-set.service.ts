@@ -201,11 +201,34 @@ export class ToeicWritingSetService {
     });
   }
 
+  /**
+   * A set learners have worked on stays published: as a draft its tasks could
+   * be swapped under their history.
+   */
   async unpublish(id: number) {
-    await this.findSet(id);
-    return this.db.toeicWritingSet.update({
-      where: { id },
-      data: { publicationStatus: QuizPublicationStatus.DRAFT },
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "ToeicWritingSet" WHERE id = ${id} FOR UPDATE`;
+      const set = await tx.toeicWritingSet.findUnique({
+        where: { id },
+        select: { items: { select: { writingQuizId: true } } },
+      });
+      if (!set) throw new NotFoundException('TOEIC Writing Set không tồn tại');
+      const attempt = await tx.toeicAssessmentAttempt.findFirst({
+        where: { assessment: { components: { some: { writingSetId: id } } } },
+        select: { id: true },
+      });
+      const submission = await tx.submission.findFirst({
+        where: { quizId: { in: set.items.map((item) => item.writingQuizId) } },
+        select: { id: true },
+      });
+      if (attempt || submission)
+        throw new ConflictException(
+          'Bộ Writing đã có học viên làm bài, không thể chuyển về bản nháp. Hãy tạo phiên bản mới.',
+        );
+      return tx.toeicWritingSet.update({
+        where: { id },
+        data: { publicationStatus: QuizPublicationStatus.DRAFT },
+      });
     });
   }
 

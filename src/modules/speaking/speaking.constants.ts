@@ -70,7 +70,7 @@ export const getSpeakingRewardJobId = (submissionId: number): string =>
   `speaking-reward-${submissionId}`;
 
 export const LEASE_SAFETY_MARGIN_MS = 15000;
-export const getLeaseTimeoutMs = (jobTimeoutMs: number = 20000): number =>
+export const getLeaseTimeoutMs = (jobTimeoutMs: number = 45000): number =>
   jobTimeoutMs + LEASE_SAFETY_MARGIN_MS;
 
 export interface SpeakingWorkerConfig {
@@ -113,13 +113,14 @@ export function getSpeakingWorkerConfig(): SpeakingWorkerConfig {
       : 1000;
 
   const jobTimeoutMsRaw = parseInt(
-    process.env.SPEAKING_JOB_TIMEOUT_MS || '20000',
+    // Azure plus a content grade that sees the picture (measured 5-21 s alone).
+    process.env.SPEAKING_JOB_TIMEOUT_MS || '45000',
     10,
   );
   const jobTimeoutMs =
     Number.isInteger(jobTimeoutMsRaw) && jobTimeoutMsRaw >= 5000
       ? jobTimeoutMsRaw
-      : 20000;
+      : 45000;
 
   return { concurrency, rateLimitMax, rateLimitDurationMs, jobTimeoutMs };
 }

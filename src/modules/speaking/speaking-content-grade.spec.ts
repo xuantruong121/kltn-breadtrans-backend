@@ -106,6 +106,93 @@ describe('free speaking answer content', () => {
     expect(generate).not.toHaveBeenCalled();
   });
 
+  // Owner 2026-12-16: the grader never saw the picture, so reading the
+  // instruction aloud scored well and a true description could be off topic.
+  it('a picture task sends the picture and grades against it', () => {
+    const request = buildSpeakingContentRequest(
+      {
+        taskType: 'DESCRIBE_PICTURE',
+        targetText: 'Describe the picture.',
+        imageUrl: 'https://example.test/office.png',
+      },
+      'A man is pointing at a chart.',
+    );
+    expect(request.imageUrl).toBe('https://example.test/office.png');
+    const body = JSON.parse(request.prompt) as { guide: string };
+    expect(body.guide).toMatch(/attached/);
+    expect(body.guide).toMatch(/OFF_TOPIC/);
+    expect(body.guide).not.toMatch(/cannot see/);
+  });
+
+  it('a picture task without a stored picture is not told one is attached', () => {
+    const request = buildSpeakingContentRequest(
+      {
+        taskType: 'DESCRIBE_PICTURE',
+        targetText: 'Describe it.',
+        imageUrl: null,
+      },
+      'A man is standing.',
+    );
+    expect(request.imageUrl).toBeUndefined();
+    expect(JSON.parse(request.prompt).guide).toMatch(/cannot see/);
+  });
+
+  it('other task types never send their picture', () => {
+    const request = buildSpeakingContentRequest(
+      { ...task, imageUrl: 'https://example.test/office.png' },
+      'At the hotel.',
+    );
+    expect(request.imageUrl).toBeUndefined();
+  });
+
+  // The model called "three colleagues discussing a document" a perfect
+  // description of a presentation, so it must list its mismatches first and
+  // the code applies the limit.
+  it('a picture request makes the model list what does not match before scoring', () => {
+    const request = buildSpeakingContentRequest(
+      {
+        taskType: 'DESCRIBE_PICTURE',
+        targetText: 'Describe the picture.',
+        imageUrl: 'https://example.test/office.png',
+      },
+      'A man is pointing at a chart.',
+    );
+    expect(request.responseSchema.required).toEqual(
+      expect.arrayContaining(['pictureShows', 'mismatches']),
+    );
+    expect(request.failoverOnTimeout).toBe(false);
+  });
+
+  it('an answer with a claim the picture contradicts is partial, at most 6', () => {
+    const grade = parseSpeakingContentGrade(
+      JSON.stringify({
+        mismatches: ['nobody is discussing a document'],
+        taskRelevance: 'ON_TASK',
+        contentScore: 10,
+        grammar: 'OK',
+        comment: 'Bạn miêu tả bức tranh rất chính xác và đầy đủ.',
+      }),
+    );
+    expect(grade).toMatchObject({
+      status: 'GRADED',
+      relevance: 'PARTIAL',
+      score: 6,
+    });
+  });
+
+  it('an empty mismatch list changes nothing', () => {
+    const grade = parseSpeakingContentGrade(
+      JSON.stringify({
+        mismatches: [],
+        taskRelevance: 'ON_TASK',
+        contentScore: 10,
+        grammar: 'OK',
+        comment: 'Bạn miêu tả bức tranh rất chính xác và đầy đủ.',
+      }),
+    );
+    expect(grade).toMatchObject({ relevance: 'ON_TASK', score: 10 });
+  });
+
   it('the request carries the task, the information and what was heard', () => {
     const request = buildSpeakingContentRequest(
       {
