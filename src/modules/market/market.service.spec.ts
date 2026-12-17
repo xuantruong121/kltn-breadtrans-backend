@@ -461,6 +461,32 @@ describe('MarketService', () => {
       });
     });
 
+    it('a card taken during a trial says the rest of the trial is kept', async () => {
+      const tx = txFor({ id: 5 });
+      tx.subscription.findMany.mockResolvedValue([
+        {
+          id: 9,
+          endsAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000),
+          source: 'TRIAL',
+        },
+      ] as never);
+      mockPrismaService.$transaction.mockImplementation(
+        (callback: (client: unknown) => Promise<unknown>) => callback(tx),
+      );
+
+      await service.createOrder(
+        3,
+        { items: [{ id: 'plus-7d', quantity: 1 }] },
+        'plus-trial-key',
+      );
+
+      expect(tx.notification.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          body: 'Bạn được dùng Plus 7 ngày, cộng với thời gian dùng thử còn lại.',
+        }),
+      });
+    });
+
     it('refuses inside the transaction when no Plus version is published, so no Bread is kept', async () => {
       const tx = txFor(null);
       mockPrismaService.$transaction.mockImplementation(

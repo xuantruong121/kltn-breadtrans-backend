@@ -103,4 +103,89 @@ describeWithIsolatedDatabase('givePlusDays under concurrency', () => {
       expect(after.endsAt.getTime()).toBe(endsAt.getTime() + 14 * DAY);
     }
   });
+
+  it('keeps the rest of a running trial, once', async () => {
+    // givePlusDays grants on the current PLUS version; make one if the
+    // database has none.
+    const plus = await prisma.plan.upsert({
+      where: { code: 'PLUS' },
+      update: {},
+      create: { code: 'PLUS', displayName: 'Plus', status: PlanStatus.ACTIVE },
+    });
+    const current = await prisma.planVersion.findFirst({
+      where: {
+        planId: plus.id,
+        status: PlanVersionStatus.PUBLISHED,
+        isCurrent: true,
+        durationDays: 30,
+      },
+    });
+    const made = current
+      ? null
+      : await prisma.planVersion.create({
+          data: {
+            planId: plus.id,
+            version: 900000 + Math.floor(Math.random() * 90000),
+            displayName: 'Plus days test',
+            durationDays: 30,
+            priceVnd: 99000,
+            currency: 'VND',
+            status: PlanVersionStatus.PUBLISHED,
+            isCurrent: true,
+          },
+        });
+    const user = await prisma.user.create({
+      data: { email: `plus_days_trial_${suffix}@breadtrans.local` },
+    });
+    userIds.push(user.id);
+    try {
+      const now = new Date();
+      const trial = await prisma.subscription.create({
+        data: {
+          userId: user.id,
+          planVersionId: versionId,
+          status: SubscriptionStatus.ACTIVE,
+          source: SubscriptionSource.TRIAL,
+          startsAt: new Date(now.getTime() - DAY),
+          endsAt: new Date(now.getTime() + 2 * DAY),
+        },
+      });
+      const grant = () =>
+        prisma.$transaction((tx) =>
+          givePlusDays(tx, {
+            userId: user.id,
+            days: 7,
+            now,
+            source: SubscriptionSource.REFERRAL,
+            eventType: SubscriptionEventType.REFERRAL_REWARD,
+            reason: 'QA trial carry',
+            metadata: {},
+          }),
+        );
+
+      const first = await grant();
+      expect(first).toMatchObject({ placement: 'GRANT', trialCarried: true });
+      expect(first!.newEndsAt.getTime()).toBe(now.getTime() + 9 * DAY);
+      const closed = await prisma.subscription.findUniqueOrThrow({
+        where: { id: trial.id },
+      });
+      expect(closed.endsAt.getTime()).toBe(now.getTime());
+
+      const second = await grant();
+      expect(second).toMatchObject({
+        placement: 'EXTEND',
+        subscriptionId: first!.subscriptionId,
+        trialCarried: false,
+      });
+      expect(second!.newEndsAt.getTime()).toBe(now.getTime() + 16 * DAY);
+    } finally {
+      if (made) {
+        await prisma.subscriptionEvent.deleteMany({
+          where: { subscription: { userId: user.id } },
+        });
+        await prisma.subscription.deleteMany({ where: { userId: user.id } });
+        await prisma.planVersion.delete({ where: { id: made.id } });
+      }
+    }
+  });
 });
