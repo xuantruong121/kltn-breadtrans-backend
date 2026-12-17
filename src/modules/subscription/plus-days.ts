@@ -11,13 +11,15 @@ export type PlusDaysResult = {
   placement: 'EXTEND' | 'GRANT';
   subscriptionId: number;
   newEndsAt: Date;
+  /** What was left of a running trial was added to a new PLUS term. */
+  trialCarried: boolean;
 };
 
 /**
  * Gives a learner `days` more days of study, inside the caller's transaction:
  * the paid plan that ends last (running or queued) is extended, so a renewal
- * still queues after it; with no paid plan a PLUS term starts now and a
- * running trial ends. Shared by the referral reward and the shop's 7-day Plus
+ * still queues after it; with no paid plan a PLUS term starts now, a running
+ * trial ends and its remaining time is added to the term. Shared by the referral reward and the shop's 7-day Plus
  * card. Returns null when no current 30-day PLUS version is published, so the
  * caller can refuse rather than take payment for nothing.
  */
@@ -51,6 +53,7 @@ export async function givePlusDays(
     select: { id: true, endsAt: true, source: true },
   });
   const placement = rewardPlacement({ now, paidTerms: terms, days });
+  const trialCarried = placement.kind === 'GRANT' && placement.trialCarried;
   let subscriptionId: number;
   let previousEndsAt: Date | null = null;
   let newEndsAt: Date;
@@ -104,8 +107,12 @@ export async function givePlusDays(
       reason: input.reason,
       previousEndsAt,
       newEndsAt,
-      metadata: { ...(input.metadata as object), placement: placement.kind },
+      metadata: {
+        ...(input.metadata as object),
+        placement: placement.kind,
+        trialCarried,
+      },
     },
   });
-  return { placement: placement.kind, subscriptionId, newEndsAt };
+  return { placement: placement.kind, subscriptionId, newEndsAt, trialCarried };
 }

@@ -170,7 +170,9 @@ export class ReferralService {
         body:
           given.placement === 'EXTEND'
             ? `Nhờ lời giới thiệu, gói của bạn được cộng thêm ${REFERRAL_REWARD_DAYS} ngày.`
-            : `Nhờ lời giới thiệu, bạn được dùng Plus ${REFERRAL_REWARD_DAYS} ngày từ hôm nay.`,
+            : given.trialCarried
+              ? `Nhờ lời giới thiệu, bạn được dùng Plus ${REFERRAL_REWARD_DAYS} ngày, cộng với thời gian dùng thử còn lại.`
+              : `Nhờ lời giới thiệu, bạn được dùng Plus ${REFERRAL_REWARD_DAYS} ngày từ hôm nay.`,
         url: '/plans',
       },
     });

@@ -65,8 +65,9 @@ export type PaidTermLike = { id: number; endsAt: Date; source: string };
 /**
  * How a learner receives reward days (7 by default): the paid plan that ends
  * last (running or queued) is extended, so nothing overlaps and a renewal
- * still queues after it; with no paid plan, a PLUS term of that length starts
- * now. A trial is not a paid plan and is never extended.
+ * still queues after it; with no paid plan, a PLUS term starts now and lasts
+ * that many days plus whatever is left of a running trial. A trial is not a
+ * paid plan and is never extended.
  */
 export function rewardPlacement(input: {
   now: Date;
@@ -74,7 +75,7 @@ export function rewardPlacement(input: {
   days?: number;
 }):
   | { kind: 'EXTEND'; subscriptionId: number; newEndsAt: Date }
-  | { kind: 'GRANT'; startsAt: Date; endsAt: Date } {
+  | { kind: 'GRANT'; startsAt: Date; endsAt: Date; trialCarried: boolean } {
   const days = (input.days ?? REFERRAL_REWARD_DAYS) * DAY_MS;
   const last = input.paidTerms
     .filter(
@@ -90,9 +91,15 @@ export function rewardPlacement(input: {
       subscriptionId: last.id,
       newEndsAt: new Date(last.endsAt.getTime() + days),
     };
+  const from = input.paidTerms.reduce(
+    (end, t) =>
+      t.source === 'TRIAL' ? Math.max(end, t.endsAt.getTime()) : end,
+    input.now.getTime(),
+  );
   return {
     kind: 'GRANT',
     startsAt: input.now,
-    endsAt: new Date(input.now.getTime() + days),
+    endsAt: new Date(from + days),
+    trialCarried: from > input.now.getTime(),
   };
 }

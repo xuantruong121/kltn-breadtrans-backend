@@ -102,7 +102,7 @@ describe('referral.logic', () => {
     });
   });
 
-  it('grants 7 days of PLUS now when there is no paid plan (a trial does not count)', () => {
+  it('adds what is left of a running trial to the PLUS days (2 days left: 9 days)', () => {
     const r = rewardPlacement({
       now,
       paidTerms: [
@@ -112,8 +112,27 @@ describe('referral.logic', () => {
     expect(r).toEqual({
       kind: 'GRANT',
       startsAt: now,
-      endsAt: new Date(now.getTime() + 7 * DAY),
+      endsAt: new Date(now.getTime() + 9 * DAY),
+      trialCarried: true,
     });
+  });
+
+  it('grants 7 days of PLUS now when there is no plan or the trial is over', () => {
+    const plain = {
+      kind: 'GRANT',
+      startsAt: now,
+      endsAt: new Date(now.getTime() + 7 * DAY),
+      trialCarried: false,
+    };
+    expect(rewardPlacement({ now, paidTerms: [] })).toEqual(plain);
+    expect(
+      rewardPlacement({
+        now,
+        paidTerms: [
+          { id: 3, endsAt: new Date(now.getTime() - DAY), source: 'TRIAL' },
+        ],
+      }),
+    ).toEqual(plain);
   });
 
   it('makes readable codes', () => {

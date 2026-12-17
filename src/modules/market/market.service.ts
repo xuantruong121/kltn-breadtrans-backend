@@ -388,7 +388,9 @@ export class MarketService {
               body:
                 given.placement === 'EXTEND'
                   ? `Gói của bạn được cộng thêm ${days} ngày.`
-                  : `Bạn được dùng Plus ${days} ngày từ hôm nay.`,
+                  : given.trialCarried
+                    ? `Bạn được dùng Plus ${days} ngày, cộng với thời gian dùng thử còn lại.`
+                    : `Bạn được dùng Plus ${days} ngày từ hôm nay.`,
               url: '/plans',
             },
           });
