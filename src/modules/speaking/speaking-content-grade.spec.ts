@@ -394,7 +394,11 @@ describe('mistakes of a free answer', () => {
         corrected: 'at five',
         explanation: 'Người học không hề nói đoạn này.',
       },
-      { original: 'the city', corrected: 'The city.', explanation: 'Viết hoa.' },
+      {
+        original: 'the city',
+        corrected: 'The city.',
+        explanation: 'Viết hoa.',
+      },
       { original: 'in the evening', corrected: 'at night', explanation: 'no' },
     ]);
     expect(grade).toMatchObject({ errors: [real] });
@@ -416,9 +420,9 @@ describe('mistakes of a free answer', () => {
   });
 
   it('an off-topic answer lists none', () => {
-    expect(
-      graded([real], { taskRelevance: 'OFF_TOPIC' }),
-    ).not.toHaveProperty('errors');
+    expect(graded([real], { taskRelevance: 'OFF_TOPIC' })).not.toHaveProperty(
+      'errors',
+    );
   });
 
   it('reaches the learner, and the filler praise does not', async () => {

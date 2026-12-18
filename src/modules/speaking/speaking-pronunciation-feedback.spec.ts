@@ -76,7 +76,10 @@ describe('read-aloud feedback evidence', () => {
   });
 
   it('sends the model only the weak words and their weak sounds', () => {
-    const prompt = buildPronunciationTipsPrompt('You show book card.', evidence);
+    const prompt = buildPronunciationTipsPrompt(
+      'You show book card.',
+      evidence,
+    );
     expect(prompt).toContain(
       '[{"word":"show","score":45,"sounds":["ʃ"]},{"word":"book","score":70}]',
     );
