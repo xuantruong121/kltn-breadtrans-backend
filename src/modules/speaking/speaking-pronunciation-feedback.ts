@@ -7,8 +7,6 @@ import type { WordAssessment } from '../ai/strategies/ai-evaluator.interface';
 
 /** Under this accuracy the result marks a word, so feedback names it. */
 export const PASS_SCORE = 80;
-/** Sounds under this are named as weak. */
-const WEAK_SOUND = 60;
 const MAX_LISTED = 8;
 const MAX_TIPS = 3;
 
@@ -30,16 +28,15 @@ type AzurePhoneme = {
   PronunciationAssessment?: { AccuracyScore?: number };
 };
 
+/** The sounds under the pass mark, weakest first, two at most. */
 export function weakPhonemes(phonemes?: AzurePhoneme[]): string[] {
+  const score = (p: AzurePhoneme) =>
+    p.PronunciationAssessment?.AccuracyScore ?? p.AccuracyScore ?? 100;
   const names = (phonemes ?? [])
-    .filter(
-      (p) =>
-        p.Phoneme &&
-        (p.PronunciationAssessment?.AccuracyScore ?? p.AccuracyScore ?? 100) <
-          WEAK_SOUND,
-    )
+    .filter((p) => p.Phoneme && score(p) < PASS_SCORE)
+    .sort((a, b) => score(a) - score(b))
     .map((p) => p.Phoneme as string);
-  return [...new Set(names)].slice(0, MAX_TIPS);
+  return [...new Set(names)].slice(0, 2);
 }
 
 const bare = (word: string) =>
@@ -161,7 +158,7 @@ export function pronunciationSuggestions(
   const suggestions: string[] = [];
   if (evidence.omitted.length)
     suggestions.push(
-      `Đọc lại đủ câu, không bỏ từ, bắt đầu chậm lại ở chỗ ${quoted(evidence.omitted[0].word)}.`,
+      `Đọc lại chậm và đủ câu, đừng bỏ sót ${listed(evidence.omitted.map((w) => quoted(w.word)))}.`,
     );
   if (!reply) return suggestions;
   const parsed = JSON.parse(reply) as { tips?: unknown };

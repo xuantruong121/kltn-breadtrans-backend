@@ -70,7 +70,7 @@ describe('read-aloud feedback evidence', () => {
       ],
     });
     expect(pronunciationSuggestions(reply, evidence)).toEqual([
-      'Đọc lại đủ câu, không bỏ từ, bắt đầu chậm lại ở chỗ “desk”.',
+      'Đọc lại chậm và đủ câu, đừng bỏ sót “desk”.',
       '“show” (45%, âm /ʃ/ yếu): Chu môi khi phát âm âm đầu.',
     ]);
   });
@@ -94,5 +94,17 @@ describe('read-aloud feedback evidence', () => {
       ]),
     ).toEqual(['ʃ']);
     expect(weakPhonemes(undefined)).toEqual([]);
+  });
+
+  it('names a sound just under the pass mark, weakest first, two at most', () => {
+    expect(
+      weakPhonemes([
+        { Phoneme: 'ɚ', AccuracyScore: 79 },
+        { Phoneme: 'j', AccuracyScore: 80 },
+        { Phoneme: 'ʃ', AccuracyScore: 30 },
+        { Phoneme: 'θ', AccuracyScore: 50 },
+      ]),
+    ).toEqual(['ʃ', 'θ']);
+    expect(weakPhonemes([{ Phoneme: 'ɚ', AccuracyScore: 79 }])).toEqual(['ɚ']);
   });
 });
