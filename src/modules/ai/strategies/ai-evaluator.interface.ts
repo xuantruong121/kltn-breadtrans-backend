@@ -8,6 +8,8 @@ export interface WordAssessment {
   errorType:
     'None' | 'Mispronunciation' | 'Omission' | 'Insertion' | 'Unspoken';
   isCorrect: boolean;
+  /** IPA of the sounds scored low in this word (read aloud only). */
+  weakPhonemes?: string[];
 }
 
 export interface PronunciationFeedback {
@@ -20,6 +22,8 @@ export interface PronunciationFeedback {
   accuracyScore?: number;
   completenessScore?: number;
   words?: WordAssessment[]; // Chi tiết trạng thái từng từ trong câu
+  /** The last reading of the same sentence; only an input of the feedback step. */
+  previousWords?: WordAssessment[];
   isSilentOrNoSpeech?: boolean; // Cờ báo hiệu không phát hiện giọng nói
   transcript?: string;
   errorCode?: string;

@@ -9,6 +9,7 @@ describe('SpeakingPostProcessingService', () => {
   beforeEach(() => {
     prisma = {
       speakingSubmission: {
+        findFirst: jest.fn().mockResolvedValue(null),
         findUnique: jest.fn(),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
