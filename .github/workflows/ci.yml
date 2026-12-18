@@ -94,6 +94,9 @@ jobs:
       - name: Apply migrations to ephemeral database
         run: npx prisma migrate deploy
 
+      - name: Deploy script test
+        run: bash scripts/deploy/deploy.test.sh
+
       - name: Lint
         run: npm run lint:check
 
