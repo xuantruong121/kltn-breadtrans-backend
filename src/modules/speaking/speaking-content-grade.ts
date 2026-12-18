@@ -43,6 +43,16 @@ export type SpeakingContentTask = {
   stimulus?: { title: string | null; content: string | null } | null;
 };
 
+/** One mistake of a free answer: the words said, the fix and why. */
+export type ContentError = {
+  original: string;
+  corrected: string;
+  explanation: string;
+};
+
+const MAX_ERRORS = 3;
+const EXPLANATION_MAX_LENGTH = 240;
+
 export type SpeakingContentGrade =
   | {
       status: 'GRADED';
@@ -55,6 +65,8 @@ export type SpeakingContentGrade =
       grammarCapped?: boolean;
       /** The answer rewritten as correct English; absent when it needs no change. */
       correctedSentence?: string;
+      /** Mistakes quoted from the transcript; absent when there are none. */
+      errors?: ContentError[];
     }
   | { status: 'UNAVAILABLE'; reason: string };
 
@@ -66,6 +78,18 @@ export const SPEAKING_CONTENT_SCHEMA = {
     grammar: { type: 'string', enum: [...GRAMMAR_LEVELS] },
     comment: { type: 'string' },
     correctedSentence: { type: 'string' },
+    errors: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          original: { type: 'string' },
+          corrected: { type: 'string' },
+          explanation: { type: 'string' },
+        },
+        required: ['original', 'corrected', 'explanation'],
+      },
+    },
   },
   required: ['taskRelevance', 'contentScore', 'grammar', 'comment'],
 };
@@ -139,7 +163,8 @@ export function buildSpeakingContentRequest(
       'Return taskRelevance: ON_TASK (does what the task asks), PARTIAL (on the topic but misses part of it, or too short to answer it), OFF_TOPIC (about something else, or does not answer at all).',
       'Return contentScore, an integer 0-10: how well the answer does the task, with simple correct grammar and enough detail for a short practice answer. A one-line correct answer to a simple question can score 7-8. OFF_TOPIC scores 0-2.',
       'Return grammar for the main sentence of the answer as written in the transcript: OK (grammatical, or a short fragment that is a natural spoken answer such as "At five in the evening"), MINOR_ERRORS (a small slip a listener still understands, such as a missing article or a missing -s), CLEAR_ERRORS (the main sentence is broken, such as a missing finite verb or an infinitive in place of the verb: "The city to start at 5:00").',
-      'Return comment: ONE sentence in Vietnamese with diacritics, saying what the answer did and the most useful fix. Quote at most a few English words.',
+      'Return comment: at most TWO short sentences in Vietnamese with diacritics: what the answer did answer, what this task still needs, and one concrete thing to do next. No praise or encouragement. Quote at most a few English words.',
+      'Return errors: at most 3 real mistakes of grammar or word choice in the transcript, most important first, each with original (the words copied exactly from the transcript), corrected (those words fixed) and explanation (one short Vietnamese sentence with diacritics). Never report pronunciation, punctuation, capital letters or a word speech recognition may have misheard. Return an empty list when there is no mistake.',
       'Return correctedSentence: the learner answer rewritten as correct, natural English with the same meaning. Keep numbers and times exactly as in the transcript. Never add facts the learner did not say. When a word looks misheard and a similar-sounding word appears in the task question, use the word from the question (for example "to" where the question says "tour"). Leave it empty when the answer needs no change or does not answer the task.',
     ].join(' '),
     prompt: JSON.stringify({
@@ -190,6 +215,33 @@ function cleanCorrectedSentence(
 }
 
 /**
+ * The model's mistakes, keeping only those whose words the learner really said
+ * (whole words) and whose fix changes something.
+ */
+function cleanErrors(value: unknown, transcript: string): ContentError[] {
+  if (!Array.isArray(value)) return [];
+  const said = ` ${wordsOf(transcript)} `;
+  const kept: ContentError[] = [];
+  for (const item of value as Array<Partial<ContentError> | null>) {
+    const original = item?.original?.toString().trim() ?? '';
+    const corrected = item?.corrected?.toString().trim() ?? '';
+    const explanation = item?.explanation?.toString().trim() ?? '';
+    const words = wordsOf(original);
+    if (!words || !said.includes(` ${words} `)) continue;
+    if (!corrected || corrected.length > CORRECTED_SENTENCE_MAX_LENGTH)
+      continue;
+    if (wordsOf(corrected) === words) continue;
+    if (
+      explanation.length > EXPLANATION_MAX_LENGTH ||
+      !hasVietnameseDiacritics(explanation)
+    )
+      continue;
+    kept.push({ original, corrected, explanation });
+  }
+  return kept.slice(0, MAX_ERRORS);
+}
+
+/**
  * The model's reply, checked; anything malformed is UNAVAILABLE, never a guess.
  * `transcript` (what speech recognition heard) lets a correction that only
  * repeats it be dropped.
@@ -237,6 +289,8 @@ export function parseSpeakingContentGrade(
     relevance === 'OFF_TOPIC'
       ? undefined
       : cleanCorrectedSentence(data.correctedSentence, transcript);
+  const errors =
+    relevance === 'OFF_TOPIC' ? [] : cleanErrors(data.errors, transcript ?? '');
   return {
     status: 'GRADED',
     relevance,
@@ -245,6 +299,7 @@ export function parseSpeakingContentGrade(
     ...(grammar ? { grammar } : {}),
     ...(grammarCapped ? { grammarCapped } : {}),
     ...(correctedSentence ? { correctedSentence } : {}),
+    ...(errors.length ? { errors } : {}),
   };
 }
 
@@ -278,8 +333,12 @@ export type SpeakingContentFields = {
   contentComment?: string;
   contentGrammar?: GrammarLevel;
   correctedSentence?: string;
+  contentErrors?: ContentError[];
   scoreVersion?: string;
 };
+
+/** The pronunciation side's praise when it found nothing: the comment says more. */
+const FILLER_SUGGESTION = /^Phát âm và độ trôi chảy tốt\./;
 
 /** The pronunciation-only feedback of a free answer with its content grade folded in. */
 export function withContentGrade(
@@ -297,6 +356,9 @@ export function withContentGrade(
     };
   const total = combineSpeakingScores(pronunciation, grade.score);
   const offTopic = grade.relevance === 'OFF_TOPIC';
+  const suggestions = feedback.suggestions.filter(
+    (s) => !FILLER_SUGGESTION.test(s),
+  );
   return {
     ...feedback,
     overallScore: total,
@@ -310,6 +372,7 @@ export function withContentGrade(
     ...(grade.correctedSentence
       ? { correctedSentence: grade.correctedSentence }
       : {}),
+    ...(grade.errors ? { contentErrors: grade.errors } : {}),
     scoreVersion: 'v2-content',
     feedback:
       `Điểm tổng ${total.toFixed(1)}/10 = trung bình Phát âm ${pronunciation.toFixed(1)} và Nội dung ${grade.score}/10` +
@@ -323,9 +386,9 @@ export function withContentGrade(
     suggestions: offTopic
       ? [
           'Nghe lại câu hỏi và trả lời đúng điều được hỏi trước, rồi mới thêm ý.',
-          ...feedback.suggestions,
+          ...suggestions,
         ]
-      : feedback.suggestions,
+      : suggestions,
   };
 }
 

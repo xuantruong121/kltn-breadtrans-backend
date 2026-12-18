@@ -364,3 +364,88 @@ describe('free speaking answer content', () => {
     expect(combineSpeakingScores(6.9, 3)).toBe(5);
   });
 });
+
+// Owner 2026-12-18: the feedback did not say what was wrong, and made mistakes up.
+describe('mistakes of a free answer', () => {
+  const said = 'The city to start at 5:00 in the evening.';
+  const graded = (errors: unknown, extra: Record<string, unknown> = {}) =>
+    parseSpeakingContentGrade(
+      JSON.stringify({
+        taskRelevance: 'ON_TASK',
+        contentScore: 6,
+        grammar: 'CLEAR_ERRORS',
+        comment: 'Bạn đã nói đúng giờ, câu còn thiếu động từ chính.',
+        errors,
+        ...extra,
+      }),
+      said,
+    );
+  const real = {
+    original: 'city to start',
+    corrected: 'city tour starts',
+    explanation: 'Câu thiếu động từ chia ở hiện tại.',
+  };
+
+  it('keeps only mistakes quoted from what the learner said', () => {
+    const grade = graded([
+      real,
+      {
+        original: 'on five',
+        corrected: 'at five',
+        explanation: 'Người học không hề nói đoạn này.',
+      },
+      { original: 'the city', corrected: 'The city.', explanation: 'Viết hoa.' },
+      { original: 'in the evening', corrected: 'at night', explanation: 'no' },
+    ]);
+    expect(grade).toMatchObject({ errors: [real] });
+    expect((grade as { errors: unknown[] }).errors).toHaveLength(1);
+  });
+
+  it('does not match part of a word, and keeps at most three', () => {
+    expect(
+      graded([
+        { original: 'art', corrected: 'arts', explanation: 'Thiếu số nhiều.' },
+      ]),
+    ).not.toHaveProperty('errors');
+    const many = ['city', 'start', 'evening', 'the'].map((original) => ({
+      original,
+      corrected: `${original}x`,
+      explanation: 'Sai dạng của từ.',
+    }));
+    expect((graded(many) as { errors: unknown[] }).errors).toHaveLength(3);
+  });
+
+  it('an off-topic answer lists none', () => {
+    expect(
+      graded([real], { taskRelevance: 'OFF_TOPIC' }),
+    ).not.toHaveProperty('errors');
+  });
+
+  it('reaches the learner, and the filler praise does not', async () => {
+    const fb = await gradeFreeAnswerContent(
+      reply({
+        taskRelevance: 'ON_TASK',
+        contentScore: 8,
+        comment: 'Bạn đã nói đúng giờ, có thể thêm nơi tập trung.',
+        errors: [real],
+      }),
+      task,
+      {
+        ...pronunciation,
+        transcript: said,
+        suggestions: [
+          'Phát âm và độ trôi chảy tốt. Thử trả lời dài hơn với một lý do và một ví dụ.',
+          'Từ cần luyện thêm: "city" (50%).',
+        ],
+      },
+    );
+    expect(fb.contentErrors).toEqual([real]);
+    expect(fb.suggestions).toEqual(['Từ cần luyện thêm: "city" (50%).']);
+  });
+
+  it('the model is asked for them', () => {
+    const request = buildSpeakingContentRequest(task, said);
+    expect(request.responseSchema.properties).toHaveProperty('errors');
+    expect(request.systemInstruction).toMatch(/errors/);
+  });
+});
