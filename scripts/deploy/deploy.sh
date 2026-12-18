@@ -4,11 +4,13 @@
 #
 # Việc làm, theo thứ tự (dừng ngay ở bước lỗi đầu tiên):
 #   1. giữ khoá chạy một lần (không hai lần triển khai song song);
-#   2. lấy nhánh DEPLOY_BRANCH (mặc định main, nhánh production của dự án); không có gì mới thì thoát;
+#   2. lấy nhánh DEPLOY_BRANCH (mặc định main, nhánh production của dự án); thoát nếu bản đó đã được
+#      triển khai thành công (ghi trong ~/pre-deploy-backups/deployed-sha). Mã đã lấy về mà dựng lỗi thì
+#      lần sau dựng lại, không báo "không có gì để triển khai";
 #   3. sao lưu DB (pg_dump, kiểm đọc được bằng pg_restore -l) TRƯỚC khi đổi mã, giữ 5 bản gần nhất
 #      trong ~/pre-deploy-backups (ngoài thư mục repo);
 #   4. git merge --ff-only, dựng lại ảnh api và speaking-worker, bật lại CHỈ hai dịch vụ đó;
-#   5. đợi api và speaking-worker healthy, rồi gọi /api/health.
+#   5. đợi api và speaking-worker healthy, gọi /api/health, rồi ghi mã vào deployed-sha.
 #
 # Không bao giờ: chạm Postgres/Redis/Caddy/volume, `down`, `-v`, `git reset --hard`, in nhật ký dịch vụ
 # hay biến môi trường (đầu ra của CI trên repo công khai là công khai).
@@ -35,11 +37,15 @@ git diff --quiet && git diff --cached --quiet || fail "có sửa đổi chưa co
 git fetch --quiet origin "$BRANCH"
 prev=$(git rev-parse HEAD)
 target=$(git rev-parse "origin/$BRANCH")
-if [ "$prev" = "$target" ]; then
+marker="$BACKUP_DIR/deployed-sha"
+deployed=$(cat "$marker" 2>/dev/null || true)
+if [ "$prev" = "$target" ] && [ "$deployed" = "$target" ]; then
   echo "Đã ở ${prev:0:7}; không có gì để triển khai."
   exit 0
 fi
 git merge-base --is-ancestor "$prev" "$target" || fail "origin/$BRANCH không phải bản tiếp nối của ${prev:0:7} (cần fast-forward)"
+# Bản đang chạy (lần triển khai thành công gần nhất): dùng để đặt tên bản sao lưu và gợi ý lùi mã.
+if [ -n "$deployed" ] && git cat-file -e "$deployed^{commit}" 2>/dev/null; then prev=$deployed; fi
 echo "Triển khai ${prev:0:7} -> ${target:0:7}"
 
 # 3. Sao lưu trước khi đổi mã.
@@ -77,4 +83,5 @@ wait_healthy breadtrans-api || { rollback_hint; fail "api không healthy (xem nh
 wait_healthy breadtrans-speaking-worker || { rollback_hint; fail "speaking-worker không healthy"; }
 docker exec breadtrans-api wget -qO- http://127.0.0.1:3000/api/health >/dev/null || { rollback_hint; fail "/api/health lỗi"; }
 
+echo "$target" > "$marker"
 echo "DEPLOY_OK ${target:0:7}"

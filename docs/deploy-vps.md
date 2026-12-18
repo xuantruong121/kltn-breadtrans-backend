@@ -309,7 +309,7 @@ Bản sao lưu chỉ có giá trị khi đã khôi phục được; ghi kết qu
 
 Luồng: merge vào `main` → job `quality` của `.github/workflows/ci.yml` (lint, tsc, test) → nếu xanh, job `deploy` SSH vào VPS và chạy `scripts/deploy/deploy.sh`. Giao diện không nằm trong luồng này: Vercel tự dựng khi push repo frontend.
 
-`deploy.sh` (chạy trên VPS) làm theo thứ tự và dừng ở lỗi đầu tiên: giữ khoá chạy một lần; `git fetch`, thoát nếu không có commit mới; **sao lưu DB trước** (`pg_dump`, kiểm `pg_restore -l`, giữ 5 bản gần nhất trong `~/pre-deploy-backups`, ngoài repo); `git merge --ff-only`; `build api speaking-worker`; `up -d --no-deps api speaking-worker`; đợi cả hai `healthy`; gọi `/api/health`. Nó **không bao giờ** chạm Postgres, Redis, Caddy hay volume, không dùng `down`, `-v` hay `git reset --hard`, và không in nhật ký dịch vụ ra đầu ra của CI (repo công khai nên nhật ký Actions ai cũng đọc được).
+`deploy.sh` (chạy trên VPS) làm theo thứ tự và dừng ở lỗi đầu tiên: giữ khoá chạy một lần; `git fetch`, thoát nếu bản mới nhất đã được triển khai thành công (mã ghi trong `~/pre-deploy-backups/deployed-sha`, chỉ ghi sau khi `healthy`, nên dựng lỗi rồi chạy lại job thì dựng lại); **sao lưu DB trước** (`pg_dump`, kiểm `pg_restore -l`, giữ 5 bản gần nhất trong `~/pre-deploy-backups`, ngoài repo); `git merge --ff-only`; `build api speaking-worker`; `up -d --no-deps api speaking-worker`; đợi cả hai `healthy`; gọi `/api/health`; ghi `deployed-sha`. Nó **không bao giờ** chạm Postgres, Redis, Caddy hay volume, không dùng `down`, `-v` hay `git reset --hard`, và không in nhật ký dịch vụ ra đầu ra của CI (repo công khai nên nhật ký Actions ai cũng đọc được).
 
 ### Cài đặt (một lần)
 
@@ -339,7 +339,7 @@ Kiểm chứng đường SSH (30/11/2026): sau khi merge PR #102 vào `main`, jo
 ### Khi triển khai hỏng
 
 `deploy.sh` in `DEPLOY_FAILED: …` và dừng; nếu `api` không healthy nó in thêm cách lùi. Bản sao lưu trước triển khai nằm ở `~/pre-deploy-backups/pre-deploy_<ngày>_<mã cũ>.dump`.
-- Mã hỏng nhưng DB chưa đổi: trên VPS `git checkout --detach <mã cũ>`, rồi `docker compose -f docker-compose.production.yml --env-file .env.production build api speaking-worker && docker compose -f docker-compose.production.yml --env-file .env.production up -d --no-deps api speaking-worker`. Sau đó sửa lỗi trên `develop`; nhớ `git checkout main` trước khi CI chạy lại (script từ chối khi VPS không ở nhánh `main`).
+- Mã hỏng nhưng DB chưa đổi: trên VPS `git checkout --detach <mã cũ>`, rồi `docker compose -f docker-compose.production.yml --env-file .env.production build api speaking-worker && docker compose -f docker-compose.production.yml --env-file .env.production up -d --no-deps api speaking-worker`. Sau đó sửa lỗi trên `develop`; nhớ `git checkout main` và `rm ~/pre-deploy-backups/deployed-sha` trước khi CI chạy lại (script từ chối khi VPS không ở nhánh `main`, và phải quên bản đã ghi vì đang chạy mã cũ).
 - Migration đã chạy: **không** tự `down`; khôi phục từ bản sao lưu bằng cách như mục 9 (vào DB tạm trước, so số dòng, rồi mới quyết định). Việc ghi đè DB thật cần anh duyệt từng lệnh.
 
 ### Giới hạn cần biết
