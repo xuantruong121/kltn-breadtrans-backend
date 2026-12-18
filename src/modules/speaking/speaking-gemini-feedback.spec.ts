@@ -30,6 +30,7 @@ describe('Speaking feedback enrichment (Gemini) failure modes', () => {
   beforeEach(() => {
     prisma = {
       speakingSubmission: {
+        findFirst: jest.fn().mockResolvedValue(null),
         findUnique: jest.fn().mockResolvedValue({
           id: 7,
           userId: 2,
@@ -150,47 +151,72 @@ describe('Speaking feedback enrichment (Gemini) failure modes', () => {
   });
 });
 
-describe('Gemini feedback parser (generatePronunciationFeedback)', () => {
+describe('Gemini feedback step (generatePronunciationFeedback)', () => {
   const strategy = new GeminiEvaluatorStrategy() as any;
   const reply = (text: string) => {
     jest.spyOn(strategy, 'hasKeys').mockReturnValue(true);
-    jest
+    return jest
       .spyOn(strategy, 'executeWithRotation')
       .mockResolvedValue({ response: { text: () => text } });
   };
   afterEach(() => jest.restoreAllMocks());
 
-  it('text without JSON gives no wording (keeps Azure feedback)', async () => {
-    reply('Xin lỗi, tôi không thể giúp.');
+  const read = (score: number) => ({
+    ...azureAssessment,
+    words: [
+      {
+        word: 'eight',
+        accuracyScore: score,
+        errorType: 'None' as const,
+        isCorrect: true,
+      },
+    ],
+  });
+  const summary = 'Đọc chưa đúng 1 từ: “eight” (50%).';
+
+  it('without measured words there is nothing to say', async () => {
+    const call = reply('{}');
     await expect(
       strategy.generatePronunciationFeedback('t', azureAssessment),
     ).resolves.toEqual({});
+    expect(call).not.toHaveBeenCalled();
   });
 
-  it('truncated JSON (no closing brace) gives no wording', async () => {
-    reply('{"feedback": "Tốt", ');
+  it('a clean reading is not sent to the model and gets no invented tip', async () => {
+    const call = reply('{}');
     await expect(
-      strategy.generatePronunciationFeedback('t', azureAssessment),
-    ).resolves.toEqual({});
+      strategy.generatePronunciationFeedback('t', read(95)),
+    ).resolves.toEqual({
+      feedback: 'Cả 1 từ đều đạt từ 80% trở lên.',
+      suggestions: [],
+    });
+    expect(call).not.toHaveBeenCalled();
   });
+
+  it.each(['Xin lỗi, tôi không thể giúp.', '{"tips": "Tốt", '])(
+    'a reply without JSON keeps the measured summary: %s',
+    async (text) => {
+      reply(text);
+      await expect(
+        strategy.generatePronunciationFeedback('t', read(50)),
+      ).resolves.toEqual({ feedback: summary, suggestions: [] });
+    },
+  );
 
   it('malformed JSON is a failure for the retry path, not a grade change', async () => {
-    reply('{"feedback": Tốt lắm}');
+    reply('{"tips": Tốt lắm}');
     await expect(
-      strategy.generatePronunciationFeedback('t', azureAssessment),
+      strategy.generatePronunciationFeedback('t', read(50)),
     ).rejects.toThrow();
   });
 
-  it('non-string suggestions are dropped', async () => {
-    reply(
-      '{"clarity":"Good","feedback":"Tốt lắm","suggestions":["a",3,null,"b"]}',
-    );
+  it('a tip for the marked word becomes the suggestion', async () => {
+    reply('{"tips":[{"word":"eight","tip":"Bật âm /t/ ở cuối từ."}]}');
     await expect(
-      strategy.generatePronunciationFeedback('t', azureAssessment),
+      strategy.generatePronunciationFeedback('t', read(50)),
     ).resolves.toEqual({
-      clarity: 'Good',
-      feedback: 'Tốt lắm',
-      suggestions: ['a', 'b'],
+      feedback: summary,
+      suggestions: ['“eight” (50%): Bật âm /t/ ở cuối từ.'],
     });
   });
 });

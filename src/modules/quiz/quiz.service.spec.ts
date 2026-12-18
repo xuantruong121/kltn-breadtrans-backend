@@ -1163,6 +1163,111 @@ describe('QuizService', () => {
       });
     });
 
+    // Owner 2026-12-18: a second try showed nothing about the first one.
+    it('returns the same learner’s earlier try of the same quiz', async () => {
+      mockPrismaService.submission.findUnique.mockResolvedValue({
+        id: 88,
+        quizId: 24,
+        userId: 7,
+        score: 1,
+        quiz: {
+          id: 24,
+          title: 'Reading',
+          type: 'BILINGUAL_READING',
+          questions,
+        },
+        results: [{ questionId: 1, isCorrect: true }],
+      });
+      mockPrismaService.submission.findFirst.mockResolvedValue({
+        id: 60,
+        score: 0,
+        submittedAt: new Date('2026-12-17T01:00:00Z'),
+        results: [{ questionId: 1, answer: 'B', isCorrect: false, score: 0 }],
+      });
+
+      const analytics = await service.getSubmissionAnalytics(88, 1, Role.ADMIN);
+
+      // The owner of the submission, never the person looking at it.
+      expect(mockPrismaService.submission.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { userId: 7, quizId: 24, id: { lt: 88 } },
+          orderBy: { id: 'desc' },
+        }),
+      );
+      expect(analytics.previousAttempt).toEqual({
+        submissionId: 60,
+        submittedAt: new Date('2026-12-17T01:00:00Z'),
+        results: [{ questionId: 1, answer: 'B', isCorrect: false }],
+      });
+    });
+
+    it('compares a Writing answer sent again as new with the one before', async () => {
+      // The exercise progress line of the result page.
+      (mockPrismaService as any).result = {
+        findMany: jest.fn().mockResolvedValue([]),
+      };
+      const graded = (score: number) =>
+        JSON.stringify({
+          rubricVersion: 'PRACTICE_WRITING_V1',
+          feedback: 'Nhận xét.',
+          suggestions: [],
+          score,
+          maxScore: 10,
+          criteria: [{ key: 'grammar', label: 'Ngữ pháp', score, max: 10 }],
+          corrections: [
+            { original: 'She ask', corrected: 'She asks', explanation: 'x' },
+          ],
+        });
+      mockPrismaService.submission.findUnique.mockResolvedValue({
+        id: 91,
+        quizId: 19,
+        userId: 7,
+        score: 8,
+        revisionOfId: null,
+        aiFeedback: graded(8),
+        quiz: {
+          id: 19,
+          title: 'Writing',
+          type: 'WRITING_EMAIL',
+          practiceTopicId: 3,
+          questions: [{ id: 5, content: { prompt: 'Write.' } }],
+        },
+        results: [{ questionId: 5, answer: 'She asks for help.' }],
+      });
+      mockPrismaService.submission.findMany.mockResolvedValue([
+        {
+          id: 91,
+          submittedAt: new Date('2026-12-18T01:00:00Z'),
+          aiFeedback: graded(8),
+          results: [{ answer: 'She asks for help.' }],
+        },
+      ]);
+      mockPrismaService.submission.findFirst.mockResolvedValue({
+        id: 70,
+        submittedAt: new Date('2026-12-17T01:00:00Z'),
+        aiFeedback: graded(5),
+        results: [{ answer: 'She ask for help.' }],
+      });
+
+      const analytics = await service.getSubmissionAnalytics(
+        91,
+        7,
+        Role.STUDENT,
+      );
+
+      expect(analytics.previousAttempt).toBeNull();
+      expect(analytics.writingRevision).toMatchObject({
+        number: 0,
+        comparedWithEarlierTry: true,
+        comparison: {
+          previousSubmissionId: 70,
+          scoreBefore: 5,
+          scoreAfter: 8,
+          fixed: [expect.objectContaining({ original: 'She ask' })],
+        },
+      });
+    });
+
     it('reports Reading micro-skills instead of collapsing to MULTIPLE_CHOICE', async () => {
       mockPrismaService.submission.findUnique.mockResolvedValue({
         id: 90,

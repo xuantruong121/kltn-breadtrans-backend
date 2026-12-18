@@ -87,7 +87,10 @@ export class SpeakingPostProcessingService implements OnModuleDestroy {
       const feedback = isScriptedSpeakingTask(submission.exercise.taskType)
         ? await this.aiService.generatePronunciationFeedback(
             submission.exercise.targetText,
-            assessment as unknown as PronunciationFeedback,
+            {
+              ...(assessment as unknown as PronunciationFeedback),
+              ...(await this.previousReading(submission)),
+            },
           )
         : {};
       // Clarity is the score band; the model rewords, it does not regrade.
@@ -165,6 +168,27 @@ export class SpeakingPostProcessingService implements OnModuleDestroy {
       }
       throw error;
     }
+  }
+
+  /** The learner's last graded reading of the same sentence, if it had speech. */
+  private async previousReading(submission: {
+    id: number;
+    userId: number;
+    exerciseId: number;
+  }): Promise<Pick<PronunciationFeedback, 'previousWords'>> {
+    const last = await this.prisma.speakingSubmission.findFirst({
+      where: {
+        userId: submission.userId,
+        exerciseId: submission.exerciseId,
+        status: 'COMPLETED',
+        id: { lt: submission.id },
+      },
+      orderBy: { id: 'desc' },
+      select: { aiFeedback: true },
+    });
+    const graded = last?.aiFeedback as unknown as PronunciationFeedback | null;
+    if (!graded?.words?.length || graded.isSilentOrNoSpeech) return {};
+    return { previousWords: graded.words };
   }
 
   async processReward(

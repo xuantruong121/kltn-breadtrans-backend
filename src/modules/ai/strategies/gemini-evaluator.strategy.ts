@@ -64,6 +64,14 @@ import {
   SPEAKING_EXERCISE_DIFFICULTIES,
 } from '../../speaking/speaking-contract';
 import {
+  PASS_SCORE,
+  buildPronunciationTipsPrompt,
+  pronunciationEvidence,
+  pronunciationSuggestions,
+  pronunciationSummary,
+  weakPhonemes,
+} from '../../speaking/speaking-pronunciation-feedback';
+import {
   SPEAKING_SET_COPY_RULE,
   cleanSpeakingCandidates,
   exerciseSuggestionTaskTypes,
@@ -478,6 +486,8 @@ Câu hỏi của người học:
         Granularity: 'Phoneme',
         Dimension: 'Comprehensive',
         EnableMiscue: true,
+        // Name each sound in IPA, so feedback can say which one was weak.
+        PhonemeAlphabet: 'IPA',
       };
       const pronAssessmentHeader = Buffer.from(
         JSON.stringify(pronAssessmentParams),
@@ -636,6 +646,7 @@ Câu hỏi của người học:
         AccuracyScore?: number;
         ErrorType?: string;
         PronunciationAssessment?: AzureWordAssessment;
+        Phonemes?: Parameters<typeof weakPhonemes>[0];
       }
 
       interface AzurePronScores {
@@ -805,11 +816,16 @@ Câu hỏi của người học:
           const finalErrorType: 'None' | 'Mispronunciation' | 'Omission' =
             isCorrect ? 'None' : isOmitted ? 'Omission' : 'Mispronunciation';
 
+          const sounds =
+            !isOmitted && azAccuracy < PASS_SCORE
+              ? weakPhonemes(azObj.Phonemes)
+              : [];
           words.push({
             word: targetWord,
             accuracyScore: isOmitted ? 0 : azAccuracy,
             errorType: finalErrorType,
             isCorrect,
+            ...(sounds.length ? { weakPhonemes: sounds } : {}),
           });
 
           if (!isCorrect) {
@@ -963,30 +979,23 @@ Chỉ trả về JSON, không thêm bất kỳ văn bản nào khác.`;
   ): Promise<
     Partial<Pick<PronunciationFeedback, 'clarity' | 'feedback' | 'suggestions'>>
   > {
-    if (!this.hasKeys()) return {};
-    const prompt = `Học viên vừa đọc câu: "${targetText}"
-Kết quả phát âm: overall=${assessment.overallScore}/10, accuracy=${assessment.accuracyScore ?? 0}, fluency=${assessment.fluencyScore ?? 0}, completeness=${assessment.completenessScore ?? 0}%.
-Các từ cần chú ý: ${assessment.problematicWords.join(', ') || 'Không có'}
-Transcript: "${assessment.transcript || 'Không có âm thanh rõ ràng'}"
-Trả về JSON duy nhất: {"clarity":"Excellent|Good|Fair|Poor","feedback":"2-3 câu tiếng Việt khích lệ","suggestions":["gợi ý ngắn 1","gợi ý ngắn 2"]}`;
-    const result = await this.executeWithRotation((m) =>
-      m.generateContent(prompt),
+    // A silent recording keeps the message written at grading time.
+    if (assessment.isSilentOrNoSpeech || !assessment.words?.length) return {};
+    const evidence = pronunciationEvidence(
+      assessment.words,
+      assessment.previousWords,
     );
-    const match = result.response
-      .text()
-      .trim()
-      .match(/\{[\s\S]*\}/);
-    if (!match) return {};
-    const parsed = JSON.parse(match[0]) as Record<string, unknown>;
+    const feedback = pronunciationSummary(evidence, assessment.fluencyScore);
+    let reply = '';
+    if (evidence.weak.length && this.hasKeys()) {
+      const result = await this.executeWithRotation((m) =>
+        m.generateContent(buildPronunciationTipsPrompt(targetText, evidence)),
+      );
+      reply = /\{[\s\S]*\}/.exec(result.response.text())?.[0] ?? '';
+    }
     return {
-      clarity: typeof parsed.clarity === 'string' ? parsed.clarity : undefined,
-      feedback:
-        typeof parsed.feedback === 'string' ? parsed.feedback : undefined,
-      suggestions: Array.isArray(parsed.suggestions)
-        ? parsed.suggestions
-            .filter((item): item is string => typeof item === 'string')
-            .slice(0, 3)
-        : undefined,
+      feedback,
+      suggestions: pronunciationSuggestions(reply, evidence),
     };
   }
 

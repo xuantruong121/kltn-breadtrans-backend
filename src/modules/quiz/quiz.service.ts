@@ -51,7 +51,11 @@ import { loadWritingExerciseProgress } from '../writing/writing-exercise-progres
 import { planLimits } from '../subscription/plan-limits';
 import { SubscriptionService } from '../subscription/subscription.service';
 import { loadRevisionChain } from '../writing/writing-revision';
-import { revisionView } from '../writing/writing-revision.logic';
+import {
+  compareRevision,
+  revisionView,
+  storedAttempt,
+} from '../writing/writing-revision.logic';
 import {
   bareWord,
   joinThousandsSeparators,
@@ -3297,21 +3301,87 @@ export class QuizService {
 
     // Guided rewrite: where this text stands in its chain, whether it may
     // still be revised, and how it compares with the text before it.
-    const writingRevision =
-      isWritingSubmission && submission.quiz.practiceTopicId
-        ? revisionView(
-            await loadRevisionChain(
-              this.prisma,
-              submission.revisionOfId ?? submission.id,
-            ),
-            submission.id,
-            // The owner's plan decides how many revisions the answer gets.
-            planLimits(
-              (await this.subscriptions?.planCodeFor(submission.userId)) ??
-                'FREE',
-            ).writingRevisions,
-          )
-        : null;
+    let writingRevision:
+      | (NonNullable<ReturnType<typeof revisionView>> & {
+          comparedWithEarlierTry?: boolean;
+        })
+      | null = null;
+    if (isWritingSubmission && submission.quiz.practiceTopicId) {
+      const chain = await loadRevisionChain(
+        this.prisma,
+        submission.revisionOfId ?? submission.id,
+      );
+      writingRevision = revisionView(
+        chain,
+        submission.id,
+        // The owner's plan decides how many revisions the answer gets.
+        planLimits(
+          (await this.subscriptions?.planCodeFor(submission.userId)) ?? 'FREE',
+        ).writingRevisions,
+      );
+      // A task sent again as a new answer is compared with the one before too.
+      const current = chain.find((a) => a.submissionId === submission.id);
+      if (
+        writingRevision &&
+        !writingRevision.comparison &&
+        current &&
+        answeredTask !== undefined
+      ) {
+        const earlier = await this.prisma.submission.findFirst({
+          where: {
+            userId: submission.userId,
+            quizId: submission.quizId,
+            id: { lt: submission.id },
+            score: { not: null },
+            results: { some: { questionId: answeredTask } },
+          },
+          orderBy: { id: 'desc' },
+          select: {
+            id: true,
+            submittedAt: true,
+            aiFeedback: true,
+            results: {
+              where: { questionId: answeredTask },
+              select: { answer: true },
+              take: 1,
+            },
+          },
+        });
+        const attempt = earlier
+          ? storedAttempt({ ...earlier, answer: earlier.results[0]?.answer })
+          : null;
+        if (attempt)
+          writingRevision = {
+            ...writingRevision,
+            comparedWithEarlierTry: true,
+            comparison: compareRevision({ ...attempt, number: 0 }, current),
+          };
+      }
+    }
+
+    // Listening, Reading and exam papers: the learner's try before this one.
+    const earlierTry = isWritingSubmission
+      ? null
+      : await this.prisma.submission.findFirst({
+          where: {
+            userId: submission.userId,
+            quizId: submission.quizId,
+            id: { lt: submission.id },
+          },
+          orderBy: { id: 'desc' },
+          include: { results: true },
+        });
+    const previousAttempt = earlierTry
+      ? {
+          submissionId: earlierTry.id,
+          submittedAt: earlierTry.submittedAt,
+          results: earlierTry.results.map((r) => ({
+            questionId: r.questionId,
+            answer: r.answer,
+            isCorrect: r.isCorrect,
+          })),
+        }
+      : null;
 
     return {
       submissionId,
@@ -3345,6 +3415,7 @@ export class QuizService {
       writingFeedback,
       writingExercise,
       writingRevision,
+      previousAttempt,
       submittedAnswer: isWritingSubmission
         ? (submission.results[0]?.answer ?? null)
         : null,
