@@ -84,6 +84,32 @@ export function cleanIpa(value: unknown): string | undefined {
   return `/${body}/`;
 }
 
+/** One spelling for r: the model writes ɹ where the dictionary writes r. */
+export const plainR = (ipa: string) => ipa.replace(/ɹ/g, 'r');
+
+/**
+ * The dictionary's transcription of each headword. A word read two ways
+ * ("project", noun or verb) is left out: nothing here says which was read.
+ */
+export function dictionaryIpa(
+  rows: Array<{ headword: string; ipaUs: string | null }>,
+): Record<string, string> {
+  const found = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const ipa = cleanIpa(row.ipaUs);
+    if (ipa)
+      found.set(
+        row.headword,
+        (found.get(row.headword) ?? new Set()).add(plainR(ipa)),
+      );
+  }
+  return Object.fromEntries(
+    [...found]
+      .filter(([, readings]) => readings.size === 1)
+      .map(([word, readings]) => [word, [...readings][0]]),
+  );
+}
+
 /** The model's reply, checked item by item. A word nobody asked for, or a bad transcription, is dropped. */
 export function parseIpaReply(
   text: string,
