@@ -2,22 +2,25 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRedis } from '@nestjs-modules/ioredis';
 import Redis from 'ioredis';
 
+import { PrismaService } from '../../prisma/prisma.service';
 import { AiService } from '../ai/ai.service';
 import { getLearnerDayKey } from '../../common/time/business-time.util';
 import {
   buildIpaRequest,
+  dictionaryIpa,
   IPA_CACHE_TTL_SECONDS,
   IPA_MODEL_CALLS_PER_DAY,
   ipaCacheKey,
   ipaDailyCallsKey,
   normalizeIpaWords,
   parseIpaReply,
+  plainR,
 } from './word-ipa.logic';
 
 /**
- * IPA of the words under a graded Speaking answer. Cached per word, so a word
- * is transcribed once for everybody. It never fails the page: whatever cannot
- * be answered is simply left out of the result.
+ * IPA of the words under a graded Speaking answer: the dictionary first, then
+ * the model, cached per word so a word is transcribed once for everybody. It
+ * never fails the page: whatever cannot be answered is left out of the result.
  */
 @Injectable()
 export class WordIpaService {
@@ -25,6 +28,7 @@ export class WordIpaService {
 
   constructor(
     private readonly aiService: AiService,
+    private readonly prisma: PrismaService,
     @Optional() @InjectRedis() private readonly redis?: Redis,
   ) {}
 
@@ -33,8 +37,45 @@ export class WordIpaService {
     rawWords: unknown,
   ): Promise<Record<string, string>> {
     const words = normalizeIpaWords(rawWords);
+    if (!words.length) return {};
+
+    const known = await this.fromDictionary(words);
+    const rest = words.filter((word) => !(word in known));
+    const others = rest.length ? await this.fromCacheOrModel(userId, rest) : {};
+    return Object.fromEntries(
+      Object.entries({ ...known, ...others }).map(([word, ipa]) => [
+        word,
+        plainR(ipa),
+      ]),
+    );
+  }
+
+  private async fromDictionary(words: string[]) {
+    try {
+      return dictionaryIpa(
+        await this.prisma.dictionaryEntry.findMany({
+          where: {
+            headword: { in: words },
+            status: 'APPROVED',
+            ipaUs: { not: null },
+          },
+          select: { headword: true, ipaUs: true },
+        }),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `IPA dictionary read failed: ${(error as Error).message}`,
+      );
+      return {};
+    }
+  }
+
+  private async fromCacheOrModel(
+    userId: number,
+    words: string[],
+  ): Promise<Record<string, string>> {
     // Without the cache nothing is stored and no allowance can be counted.
-    if (!words.length || !this.redis) return {};
+    if (!this.redis) return {};
 
     const result: Record<string, string> = {};
     let cached: Array<string | null> = [];

@@ -89,6 +89,51 @@ describe('scripted pronunciation assessment: required Azure scores', () => {
     expect(r.overallScore).toBe(9.6);
   });
 
+  it('keeps the sound scores of a word under the pass mark only', async () => {
+    const sounds = [
+      { Phoneme: 'ð', AccuracyScore: 40 },
+      { Phoneme: 'ə', AccuracyScore: 90 },
+    ];
+    const body = azure(full);
+    body.NBest[0].Words = words().map((w, i) => ({
+      ...w,
+      PronunciationAssessment: {
+        AccuracyScore: i === 0 ? 62 : 95,
+        ErrorType: 'None',
+      },
+      Phonemes: sounds,
+    }));
+    respond(body);
+    const r = await assess();
+    expect(r.words?.[0]).toMatchObject({
+      weakPhonemes: ['ð'],
+      phonemes: [
+        { sound: 'ð', score: 40 },
+        { sound: 'ə', score: 90 },
+      ],
+    });
+    expect(r.words?.[1]).not.toHaveProperty('phonemes');
+  });
+
+  it('keeps the sound scores of a word Azure flags above the pass mark', async () => {
+    const body = azure(full);
+    body.NBest[0].Words = words().map((w, i) => ({
+      ...w,
+      PronunciationAssessment: {
+        AccuracyScore: 88,
+        ErrorType: i === 0 ? 'Mispronunciation' : 'None',
+      },
+      Phonemes: [{ Phoneme: 'v', AccuracyScore: 70 }],
+    }));
+    respond(body);
+    const r = await assess();
+    expect(r.words?.[0]).toMatchObject({
+      weakPhonemes: ['v'],
+      phonemes: [{ sound: 'v', score: 70 }],
+    });
+    expect(r.words?.[1]).not.toHaveProperty('phonemes');
+  });
+
   it('accepts a response without the optional prosody score', async () => {
     respond(azure(full));
     const r = await assess();

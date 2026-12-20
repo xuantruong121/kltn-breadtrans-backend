@@ -27,12 +27,19 @@ function fakeRedis(initial: Record<string, string> = {}) {
 const reply = (items: Array<{ word: string; ipa: string }>) =>
   jest.fn().mockResolvedValue({ text: JSON.stringify({ items }), model: 'm' });
 
+function fakePrisma(rows: Array<{ headword: string; ipaUs: string }> = []) {
+  return {
+    dictionaryEntry: { findMany: jest.fn().mockResolvedValue(rows) },
+  };
+}
+
 describe('WordIpaService', () => {
   it('answers cached words without calling the model', async () => {
     const redis = fakeRedis({ 'speaking:ipa:v1:tour': '/tʊr/' });
     const generate = jest.fn();
     const service = new WordIpaService(
       { generateStructuredJson: generate } as never,
+      fakePrisma() as never,
       redis as never,
     );
     expect(await service.lookup(1, ['Tour', 'tour'])).toEqual({
@@ -51,6 +58,7 @@ describe('WordIpaService', () => {
     ]);
     const service = new WordIpaService(
       { generateStructuredJson: generate } as never,
+      fakePrisma() as never,
       redis as never,
     );
     const result = await service.lookup(1, ['the', 'tour', 'city', 'bad']);
@@ -70,6 +78,7 @@ describe('WordIpaService', () => {
       {
         generateStructuredJson: jest.fn().mockRejectedValue(new Error('quota')),
       } as never,
+      fakePrisma() as never,
       redis as never,
     );
     expect(await service.lookup(1, ['the', 'tour'])).toEqual({ the: '/ðə/' });
@@ -80,6 +89,7 @@ describe('WordIpaService', () => {
     const generate = jest.fn();
     const service = new WordIpaService(
       { generateStructuredJson: generate } as never,
+      fakePrisma() as never,
       redis as never,
     );
     // This learner has used up today's allowance.
@@ -101,6 +111,7 @@ describe('WordIpaService', () => {
     const generate = jest.fn();
     const service = new WordIpaService(
       { generateStructuredJson: generate } as never,
+      fakePrisma() as never,
       fakeRedis() as never,
     );
     expect(await service.lookup(1, 'tour')).toEqual({});
@@ -110,9 +121,10 @@ describe('WordIpaService', () => {
 
   it('without a cache nothing is asked of the model', async () => {
     const generate = jest.fn();
-    const service = new WordIpaService({
-      generateStructuredJson: generate,
-    } as never);
+    const service = new WordIpaService(
+      { generateStructuredJson: generate } as never,
+      fakePrisma() as never,
+    );
     expect(await service.lookup(1, ['tour'])).toEqual({});
     expect(generate).not.toHaveBeenCalled();
   });
@@ -123,9 +135,87 @@ describe('WordIpaService', () => {
     const generate = jest.fn();
     const service = new WordIpaService(
       { generateStructuredJson: generate } as never,
+      fakePrisma() as never,
       redis as never,
     );
     expect(await service.lookup(1, ['tour'])).toEqual({});
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('takes a word from the dictionary and asks the model only for the rest', async () => {
+    const redis = fakeRedis({ 'speaking:ipa:v1:gate': '/old/' });
+    const prisma = fakePrisma([
+      { headword: 'gate', ipaUs: '/ɡeɪt/' },
+      { headword: 'gate', ipaUs: 'ɡeɪt' },
+    ]);
+    const generate = reply([{ word: 'passes', ipa: '/ˈpæsɪz/' }]);
+    const service = new WordIpaService(
+      { generateStructuredJson: generate } as never,
+      prisma as never,
+      redis as never,
+    );
+    expect(await service.lookup(1, ['Gate', 'passes'])).toEqual({
+      gate: '/ɡeɪt/',
+      passes: '/ˈpæsɪz/',
+    });
+    expect(JSON.parse(generate.mock.calls[0][0].prompt)).toEqual({
+      words: ['passes'],
+    });
+    expect(prisma.dictionaryEntry.findMany).toHaveBeenCalledWith({
+      where: {
+        headword: { in: ['gate', 'passes'] },
+        status: 'APPROVED',
+        ipaUs: { not: null },
+      },
+      select: { headword: true, ipaUs: true },
+    });
+  });
+
+  it('leaves a word read two ways to the model', async () => {
+    const generate = reply([{ word: 'project', ipa: '/ˈprɑːdʒekt/' }]);
+    const service = new WordIpaService(
+      { generateStructuredJson: generate } as never,
+      fakePrisma([
+        { headword: 'project', ipaUs: '/ˈprɑːdʒekt/' },
+        { headword: 'project', ipaUs: '/prəˈdʒekt/' },
+      ]) as never,
+      fakeRedis() as never,
+    );
+    expect(await service.lookup(1, ['project'])).toEqual({
+      project: '/ˈprɑːdʒekt/',
+    });
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes r one way whichever source it came from', async () => {
+    const service = new WordIpaService(
+      { generateStructuredJson: reply([]) } as never,
+      fakePrisma() as never,
+      fakeRedis({ 'speaking:ipa:v1:ready': '/ˈɹɛdi/' }) as never,
+    );
+    expect(await service.lookup(1, ['ready'])).toEqual({ ready: '/ˈrɛdi/' });
+  });
+
+  it('still answers when the dictionary cannot be read', async () => {
+    const prisma = fakePrisma();
+    prisma.dictionaryEntry.findMany.mockRejectedValue(new Error('db down'));
+    const service = new WordIpaService(
+      { generateStructuredJson: jest.fn() } as never,
+      prisma as never,
+      fakeRedis({ 'speaking:ipa:v1:the': '/ðə/' }) as never,
+    );
+    expect(await service.lookup(1, ['the'])).toEqual({ the: '/ðə/' });
+  });
+
+  it('answers dictionary words with no cache at all', async () => {
+    const generate = jest.fn();
+    const service = new WordIpaService(
+      { generateStructuredJson: generate } as never,
+      fakePrisma([{ headword: 'gate', ipaUs: '/ɡeɪt/' }]) as never,
+    );
+    expect(await service.lookup(1, ['gate', 'tour'])).toEqual({
+      gate: '/ɡeɪt/',
+    });
     expect(generate).not.toHaveBeenCalled();
   });
 });

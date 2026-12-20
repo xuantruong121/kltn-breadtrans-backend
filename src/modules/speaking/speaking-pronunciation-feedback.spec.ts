@@ -5,6 +5,7 @@
  */
 import {
   buildPronunciationTipsPrompt,
+  phonemeScores,
   pronunciationEvidence,
   pronunciationSuggestions,
   pronunciationSummary,
@@ -46,6 +47,16 @@ describe('read-aloud feedback evidence', () => {
     expect(evidence.repeated).toEqual(['show']);
   });
 
+  it('names a word Azure flags even when it scores above the pass mark', () => {
+    const flagged = pronunciationEvidence([
+      word('Gate', 97),
+      { ...word('12', 88), errorType: 'Mispronunciation' as const },
+    ]);
+    expect(pronunciationSummary(flagged, 99)).toBe(
+      'Đọc chưa đúng 1 từ: “12” (88%).',
+    );
+  });
+
   it('names every problem in the summary, with no praise', () => {
     const summary = pronunciationSummary(evidence, 99);
     expect(summary).toBe(
@@ -83,6 +94,67 @@ describe('read-aloud feedback evidence', () => {
     expect(prompt).toContain(
       '[{"word":"show","score":45,"sounds":["ʃ"]},{"word":"book","score":70}]',
     );
+  });
+
+  it('keeps every sound Azure names with its score, in reading order', () => {
+    expect(
+      phonemeScores([
+        { Phoneme: 'ɪ', AccuracyScore: 35.4 },
+        { Phoneme: 'k', PronunciationAssessment: { AccuracyScore: 62 } },
+        { Phoneme: '', AccuracyScore: 5 },
+        { Phoneme: 't' },
+      ]),
+    ).toEqual([
+      { sound: 'ɪ', score: 35 },
+      { sound: 'k', score: 62 },
+    ]);
+    expect(phonemeScores(undefined)).toEqual([]);
+  });
+
+  const show = pronunciationEvidence([
+    {
+      ...word('show', 45),
+      weakPhonemes: ['ʃ'],
+      phonemes: [
+        { sound: 'ʃ', score: 20 },
+        { sound: 'oʊ', score: 95 },
+      ],
+    },
+  ]);
+
+  it('gives the model every sound score and asks for a phrase to practise', () => {
+    const prompt = buildPronunciationTipsPrompt('You show.', show);
+    expect(prompt).toContain(
+      '"phonemes":[{"sound":"ʃ","score":20},{"sound":"oʊ","score":95}]',
+    );
+    expect(prompt).toContain('"practice"');
+    expect(prompt).toContain('trọng âm hay ngữ điệu');
+  });
+
+  it('adds the practice phrase only when it is English and uses the word', () => {
+    const line = (practice: string) =>
+      pronunciationSuggestions(
+        JSON.stringify({
+          tips: [{ word: 'show', tip: 'Chu môi ở âm đầu.', practice }],
+        }),
+        show,
+      )[0];
+    const bare = '“show” (45%, âm /ʃ/ yếu): Chu môi ở âm đầu.';
+    expect(line('Show me.')).toBe(`${bare} Luyện: “Show me.”`);
+    expect(line('a shower')).toBe(bare);
+    expect(line('show cho tôi xem')).toBe(bare);
+  });
+
+  it('keeps a long tip up to 400 characters and drops a longer one', () => {
+    const tips = (length: number) =>
+      pronunciationSuggestions(
+        JSON.stringify({
+          tips: [{ word: 'show', tip: 'ừ'.repeat(length) }],
+        }),
+        show,
+      );
+    expect(tips(400)).toHaveLength(1);
+    expect(tips(401)).toEqual([]);
   });
 
   it('keeps the low sounds Azure names, and nothing when it names none', () => {
