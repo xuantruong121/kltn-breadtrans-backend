@@ -115,6 +115,25 @@ describe('scripted pronunciation assessment: required Azure scores', () => {
     expect(r.words?.[1]).not.toHaveProperty('phonemes');
   });
 
+  it('keeps the sound scores of a word Azure flags above the pass mark', async () => {
+    const body = azure(full);
+    body.NBest[0].Words = words().map((w, i) => ({
+      ...w,
+      PronunciationAssessment: {
+        AccuracyScore: 88,
+        ErrorType: i === 0 ? 'Mispronunciation' : 'None',
+      },
+      Phonemes: [{ Phoneme: 'v', AccuracyScore: 70 }],
+    }));
+    respond(body);
+    const r = await assess();
+    expect(r.words?.[0]).toMatchObject({
+      weakPhonemes: ['v'],
+      phonemes: [{ sound: 'v', score: 70 }],
+    });
+    expect(r.words?.[1]).not.toHaveProperty('phonemes');
+  });
+
   it('accepts a response without the optional prosody score', async () => {
     respond(azure(full));
     const r = await assess();

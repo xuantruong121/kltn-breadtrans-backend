@@ -819,7 +819,9 @@ Câu hỏi của người học:
           const finalErrorType: 'None' | 'Mispronunciation' | 'Omission' =
             isCorrect ? 'None' : isOmitted ? 'Omission' : 'Mispronunciation';
 
-          const weakWord = !isOmitted && azAccuracy < PASS_SCORE;
+          const weakWord =
+            !isOmitted &&
+            (azAccuracy < PASS_SCORE || finalErrorType === 'Mispronunciation');
           const sounds = weakWord ? weakPhonemes(azObj.Phonemes) : [];
           const scores = weakWord ? phonemeScores(azObj.Phonemes) : [];
           words.push({

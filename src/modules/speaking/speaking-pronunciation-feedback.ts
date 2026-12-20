@@ -56,8 +56,11 @@ const bare = (word: string) =>
   word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
 const omitted = (w: WordAssessment) =>
   w.errorType === 'Omission' || w.errorType === 'Unspoken';
+// The result marks a low score and also a word Azure flags despite its score.
 const marked = (w: WordAssessment) =>
-  omitted(w) || w.accuracyScore < PASS_SCORE;
+  omitted(w) ||
+  w.errorType === 'Mispronunciation' ||
+  w.accuracyScore < PASS_SCORE;
 
 /** The n-th "the" of one reading is the n-th "the" of the other. */
 function byOccurrence(words: WordAssessment[]) {

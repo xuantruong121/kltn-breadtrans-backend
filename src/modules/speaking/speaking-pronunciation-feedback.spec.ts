@@ -47,6 +47,16 @@ describe('read-aloud feedback evidence', () => {
     expect(evidence.repeated).toEqual(['show']);
   });
 
+  it('names a word Azure flags even when it scores above the pass mark', () => {
+    const flagged = pronunciationEvidence([
+      word('Gate', 97),
+      { ...word('12', 88), errorType: 'Mispronunciation' as const },
+    ]);
+    expect(pronunciationSummary(flagged, 99)).toBe(
+      'Đọc chưa đúng 1 từ: “12” (88%).',
+    );
+  });
+
   it('names every problem in the summary, with no praise', () => {
     const summary = pronunciationSummary(evidence, 99);
     expect(summary).toBe(
