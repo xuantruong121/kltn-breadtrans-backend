@@ -10,7 +10,12 @@ export const PASS_SCORE = 80;
 const MAX_LISTED = 8;
 const MAX_TIPS = 3;
 
-export type MarkedWord = { word: string; score: number; sounds: string[] };
+export type MarkedWord = {
+  word: string;
+  score: number;
+  sounds: string[];
+  phonemes?: NonNullable<WordAssessment['phonemes']>;
+};
 
 export type PronunciationEvidence = {
   total: number;
@@ -28,14 +33,22 @@ type AzurePhoneme = {
   PronunciationAssessment?: { AccuracyScore?: number };
 };
 
+/** The named and scored sounds of one word, in reading order. */
+export function phonemeScores(phonemes?: AzurePhoneme[]) {
+  return (phonemes ?? []).flatMap((p) => {
+    const score = p.PronunciationAssessment?.AccuracyScore ?? p.AccuracyScore;
+    return p.Phoneme && score !== undefined
+      ? [{ sound: p.Phoneme, score: Math.round(score) }]
+      : [];
+  });
+}
+
 /** The sounds under the pass mark, weakest first, two at most. */
 export function weakPhonemes(phonemes?: AzurePhoneme[]): string[] {
-  const score = (p: AzurePhoneme) =>
-    p.PronunciationAssessment?.AccuracyScore ?? p.AccuracyScore ?? 100;
-  const names = (phonemes ?? [])
-    .filter((p) => p.Phoneme && score(p) < PASS_SCORE)
-    .sort((a, b) => score(a) - score(b))
-    .map((p) => p.Phoneme as string);
+  const names = phonemeScores(phonemes)
+    .filter((p) => p.score < PASS_SCORE)
+    .sort((a, b) => a.score - b.score)
+    .map((p) => p.sound);
   return [...new Set(names)].slice(0, 2);
 }
 
@@ -67,6 +80,7 @@ export function pronunciationEvidence(
     word: bare(w.word),
     score: Math.round(w.accuracyScore),
     sounds: w.weakPhonemes ?? [],
+    ...(w.phonemes?.length ? { phonemes: w.phonemes } : {}),
   });
   const before = new Map(
     byOccurrence(previousWords ?? []).map((e) => [e.key, marked(e.word)]),
@@ -136,19 +150,32 @@ export function buildPronunciationTipsPrompt(
     word: w.word,
     score: w.score,
     ...(w.sounds.length ? { sounds: w.sounds } : {}),
+    ...(w.phonemes ? { phonemes: w.phonemes } : {}),
   }));
   return `Học viên người Việt vừa đọc câu tiếng Anh: ${JSON.stringify(targetText)}
-Máy chấm phát âm đánh dấu các từ sau (score 0-100; sounds là âm IPA bị chấm thấp):
+Máy chấm phát âm đánh dấu các từ sau (score 0-100; phonemes là điểm từng âm IPA theo thứ tự đọc; sounds là các âm bị chấm thấp):
 ${JSON.stringify(words)}
-Với mỗi từ, viết một mẹo sửa cụ thể bằng tiếng Việt có dấu, tối đa 25 từ: cách đặt môi, lưỡi, trọng âm hoặc âm cuối của chính từ đó. Có sounds thì nói đúng âm đó.
-Không khen, không động viên, không nhắc từ khác, không nêu lỗi ngoài danh sách.
-Trả về JSON duy nhất: {"tips":[{"word":"...","tip":"..."}]}`;
+Với mỗi từ:
+- "tip": mẹo sửa bằng tiếng Việt có dấu, tối đa 50 từ. Nói rõ cách đặt môi, lưỡi, hơi cho đúng âm bị chấm thấp; âm đó ở đầu, giữa hay cuối từ; dễ nhầm với âm tiếng Việt nào.
+- "practice": một cụm tiếng Anh ngắn 2-5 từ có chứa đúng từ đó để đọc lại.
+Không khen, không động viên, không nêu lỗi ngoài danh sách, không kết luận học viên sai trọng âm hay ngữ điệu vì máy không đo hai mục này.
+Trả về JSON duy nhất: {"tips":[{"word":"...","tip":"...","practice":"..."}]}`;
 }
 
 const hasVietnameseDiacritics = (text: string) =>
   /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(
     text,
   );
+
+/** A short English phrase that holds the word, or "". */
+function practicePhrase(value: unknown, word: string): string {
+  const phrase = typeof value === 'string' ? value.trim() : '';
+  if (phrase.length > 80 || hasVietnameseDiacritics(phrase)) return '';
+  const holds = phrase
+    .split(/\s+/)
+    .some((w) => bare(w).toLowerCase() === word.toLowerCase());
+  return holds ? phrase : '';
+}
 
 /** `reply` is the model's JSON (or ""); a tip it did not give is not made up. */
 export function pronunciationSuggestions(
@@ -163,7 +190,11 @@ export function pronunciationSuggestions(
   if (!reply) return suggestions;
   const parsed = JSON.parse(reply) as { tips?: unknown };
   const tips = Array.isArray(parsed.tips)
-    ? (parsed.tips as Array<{ word?: unknown; tip?: unknown }>)
+    ? (parsed.tips as Array<{
+        word?: unknown;
+        tip?: unknown;
+        practice?: unknown;
+      }>)
     : [];
   for (const w of tipWords(evidence)) {
     const found = tips.find(
@@ -172,11 +203,15 @@ export function pronunciationSuggestions(
         bare(t.word).toLowerCase() === w.word.toLowerCase(),
     );
     const tip = typeof found?.tip === 'string' ? found.tip.trim() : '';
-    if (!tip || tip.length > 240 || !hasVietnameseDiacritics(tip)) continue;
+    if (!tip || tip.length > 400 || !hasVietnameseDiacritics(tip)) continue;
     const sounds = w.sounds.length
       ? `, âm ${w.sounds.map((s) => `/${s}/`).join(' ')} yếu`
       : '';
-    suggestions.push(`${quoted(w.word)} (${w.score}%${sounds}): ${tip}`);
+    const practice = practicePhrase(found?.practice, w.word);
+    suggestions.push(
+      `${quoted(w.word)} (${w.score}%${sounds}): ${tip}` +
+        (practice ? ` Luyện: ${quoted(practice)}` : ''),
+    );
   }
   return suggestions;
 }

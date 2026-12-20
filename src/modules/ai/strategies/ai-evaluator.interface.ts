@@ -10,6 +10,8 @@ export interface WordAssessment {
   isCorrect: boolean;
   /** IPA of the sounds scored low in this word (read aloud only). */
   weakPhonemes?: string[];
+  /** Every sound of a word under the pass mark, in reading order. */
+  phonemes?: Array<{ sound: string; score: number }>;
 }
 
 export interface PronunciationFeedback {

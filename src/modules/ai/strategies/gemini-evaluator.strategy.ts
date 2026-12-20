@@ -70,6 +70,7 @@ import {
   pronunciationSuggestions,
   pronunciationSummary,
   weakPhonemes,
+  phonemeScores,
 } from '../../speaking/speaking-pronunciation-feedback';
 import {
   SPEAKING_SET_COPY_RULE,
@@ -758,6 +759,8 @@ Câu hỏi của người học:
         errorType:
           'None' | 'Mispronunciation' | 'Omission' | 'Insertion' | 'Unspoken';
         isCorrect: boolean;
+        weakPhonemes?: string[];
+        phonemes?: ReturnType<typeof phonemeScores>;
       }> = [];
       const problematicWords: string[] = [];
       let transcript = '';
@@ -816,16 +819,16 @@ Câu hỏi của người học:
           const finalErrorType: 'None' | 'Mispronunciation' | 'Omission' =
             isCorrect ? 'None' : isOmitted ? 'Omission' : 'Mispronunciation';
 
-          const sounds =
-            !isOmitted && azAccuracy < PASS_SCORE
-              ? weakPhonemes(azObj.Phonemes)
-              : [];
+          const weakWord = !isOmitted && azAccuracy < PASS_SCORE;
+          const sounds = weakWord ? weakPhonemes(azObj.Phonemes) : [];
+          const scores = weakWord ? phonemeScores(azObj.Phonemes) : [];
           words.push({
             word: targetWord,
             accuracyScore: isOmitted ? 0 : azAccuracy,
             errorType: finalErrorType,
             isCorrect,
             ...(sounds.length ? { weakPhonemes: sounds } : {}),
+            ...(scores.length ? { phonemes: scores } : {}),
           });
 
           if (!isCorrect) {
