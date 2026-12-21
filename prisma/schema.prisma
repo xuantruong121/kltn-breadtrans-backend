@@ -185,7 +185,6 @@ model User {
   bookProgresses                  UserBookProgress[]
   marketOrders                    MarketOrder[]
   gamePlays                       GamePlay[]
-  storyProgress                   StoryProgress[]
   aiUsages                        AiUsage[]
   listeningAudioUsages            ListeningAudioUsage[]
   vocabProgresses                 UserVocabWordProgress[]
@@ -1629,27 +1628,6 @@ model GamePlay {
   startedAt  DateTime  @default(now())
   finishedAt DateTime?
   result     Json?
-}
-
-/// Thám Tử Bánh Mì (detective game): one row per learner per case. The case
-/// itself is code (src/modules/story/cases); this is where the learner is in it.
-model StoryProgress {
-  id        Int       @id @default(autoincrement())
-  userId    Int
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  caseId    String
-  /// "IN_PROGRESS" | "SOLVED"
-  status    String    @default("IN_PROGRESS")
-  /// The play state: step, clues, how much each suspect likes the learner, mistakes, hints.
-  state     Json
-  /// Best result so far, 1 to 3, once solved.
-  stars     Int?
-  startedAt DateTime  @default(now())
-  updatedAt DateTime  @default(now()) @updatedAt
-  solvedAt  DateTime?
-
-  @@unique([userId, caseId])
-  @@index([caseId, status])
 }
 
 model GameBattle {

@@ -13,7 +13,6 @@ import { AiModule } from './modules/ai/ai.module';
 import { GamificationModule } from './modules/gamification/gamification.module';
 import { WordBlasterModule } from './modules/word-blaster/word-blaster.module';
 import { DungeonModule } from './modules/dungeon/dungeon.module';
-import { StoryModule } from './modules/story/story.module';
 import { UploadModule } from './modules/upload/upload.module';
 import { SpeakingModule } from './modules/speaking/speaking.module';
 import { PrismaModule } from './prisma/prisma.module';
@@ -67,7 +66,6 @@ import { SuggestionModule } from './modules/suggestion/suggestion.module';
     GamificationModule,
     WordBlasterModule,
     DungeonModule,
-    StoryModule,
     UploadModule,
     SpeakingModule,
     PrismaModule,
