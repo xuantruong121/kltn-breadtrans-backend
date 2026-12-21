@@ -17,6 +17,7 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { StoryAccuseDto, StoryAnswerDto, StoryHintDto } from './dto/story.dto';
+import { StoryOpenGuard, isStoryOpen } from './story.access';
 import { StoryService } from './story.service';
 
 @ApiTags('story')
@@ -26,6 +27,18 @@ import { StoryService } from './story.service';
 export class StoryController {
   constructor(private readonly story: StoryService) {}
 
+  @Get('status')
+  @ApiOperation({
+    summary:
+      'Trò Thám Tử Bánh Mì đã mở chưa (đóng ở production cho đến khi chủ bật)',
+  })
+  @ApiResponse({ status: 200, description: '{ open: boolean }' })
+  @ApiResponse({ status: 401, description: 'Chưa đăng nhập' })
+  status() {
+    return { open: isStoryOpen(process.env) };
+  }
+
+  @UseGuards(StoryOpenGuard)
   @Get('cases')
   @ApiOperation({
     summary: 'Các vụ án của Thám Tử Bánh Mì và tiến độ của học viên',
@@ -39,6 +52,7 @@ export class StoryController {
     return this.story.list(req.user.id);
   }
 
+  @UseGuards(StoryOpenGuard)
   @Post('cases/:id/start')
   @HttpCode(200)
   @ApiOperation({
@@ -51,6 +65,7 @@ export class StoryController {
     return this.story.start(req.user.id, id);
   }
 
+  @UseGuards(StoryOpenGuard)
   @Get('cases/:id/current')
   @ApiOperation({
     summary: 'Cảnh đang chơi của một vụ án, hoặc null nếu chưa bắt đầu',
@@ -61,6 +76,7 @@ export class StoryController {
     return this.story.current(req.user.id, id);
   }
 
+  @UseGuards(StoryOpenGuard)
   @Post('cases/:id/restart')
   @HttpCode(200)
   @ApiOperation({
@@ -74,6 +90,7 @@ export class StoryController {
   }
 
   @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @UseGuards(StoryOpenGuard)
   @Post('cases/:id/answer')
   @HttpCode(200)
   @ApiOperation({ summary: 'Trả lời câu đang hỏi' })
@@ -97,6 +114,7 @@ export class StoryController {
   }
 
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @UseGuards(StoryOpenGuard)
   @Post('cases/:id/hint')
   @HttpCode(200)
   @ApiOperation({
@@ -116,6 +134,7 @@ export class StoryController {
   }
 
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @UseGuards(StoryOpenGuard)
   @Post('cases/:id/accuse')
   @HttpCode(200)
   @ApiOperation({ summary: 'Buộc tội một nghi phạm bằng hai manh mối' })
