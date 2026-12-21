@@ -1,6 +1,6 @@
 /**
- * Weekly quests (owner decision 2026-12-04): the same two every week for
- * everyone, 30 Bánh Mì each. A week is Monday 00:01 to Monday 00:01, Vietnam
+ * Weekly quests (owner decision 2026-12-04): the same ones every week for
+ * everyone, 30 Bánh Mì each; the third, hard one (owner 2026-12-21) pays 50. A week is Monday 00:01 to Monday 00:01, Vietnam
  * time. Progress is kept in UserQuestProgress under the week key. Pure: no
  * Prisma, no I/O.
  */
@@ -27,7 +27,25 @@ export const STUDY_DAY_REASONS = [
   { reason: ARENA_XP_REASON },
 ];
 
-export type WeeklyQuestType = 'WEEKLY_STUDY_DAYS' | 'WEEKLY_EXERCISES';
+export type WeeklyQuestType =
+  'WEEKLY_STUDY_DAYS' | 'WEEKLY_EXERCISES' | 'WEEKLY_HIGH_SCORES';
+
+/** A practice counts toward "Đạt từ 80%" from this percent. */
+export const HIGH_SCORE_MIN_PERCENT = 80;
+
+/**
+ * `value` is a percent (Listening, Reading, Writing) or, for 'speaking', the
+ * overall score: 0-10, or a percent in older rows (same split as
+ * speakingMeetsQuestThreshold in daily-quest-catalog.ts).
+ */
+export function highScoreMeetsThreshold(
+  value: number,
+  scale: 'percent' | 'speaking' = 'percent',
+): boolean {
+  if (!Number.isFinite(value)) return false;
+  const percent = scale === 'speaking' && value <= 10 ? value * 10 : value;
+  return percent >= HIGH_SCORE_MIN_PERCENT;
+}
 
 export const WEEKLY_QUESTS = [
   {
@@ -45,6 +63,14 @@ export const WEEKLY_QUESTS = [
     targetValue: 10,
     rewardXP: 0,
     rewardBanh: 30,
+  },
+  {
+    type: 'WEEKLY_HIGH_SCORES' as WeeklyQuestType,
+    title: 'Đạt từ 80% ở 5 bài luyện',
+    description: 'Năm bài khác nhau trong tuần, mỗi bài đạt từ 80%',
+    targetValue: 5,
+    rewardXP: 0,
+    rewardBanh: 50,
   },
 ] as const;
 

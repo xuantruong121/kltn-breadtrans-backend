@@ -61,6 +61,7 @@ import {
 import {
   DAILY_PRONUNCIATION_CREDIT,
   WEEKLY_EXERCISE_CREDIT,
+  WEEKLY_HIGH_SCORE_CREDIT,
 } from './quest-credit.logic';
 
 // Building an Intl.DateTimeFormat is costly and this runs several times per
@@ -2423,6 +2424,41 @@ export class GamificationService {
       });
       if (count !== 1) return false;
       await this.advanceWeeklyExercises(userId, dayKey, tx);
+      return true;
+    };
+    return externalTx ? run(externalTx) : this.prisma.$transaction(run);
+  }
+
+  /**
+   * The week's "Đạt từ 80% ở 5 bài": like creditWeeklyExercise, a different
+   * exercise each time, but only one scored from 80 percent (the caller checks
+   * the score). A repeat of the same exercise adds nothing.
+   */
+  async creditWeeklyHighScore(
+    userId: number,
+    scope: string,
+    dayKey: string,
+    externalTx?: Prisma.TransactionClient,
+  ): Promise<boolean> {
+    const run = async (tx: Prisma.TransactionClient) => {
+      const { count } = await tx.questCredit.createMany({
+        data: {
+          userId,
+          kind: WEEKLY_HIGH_SCORE_CREDIT,
+          scope,
+          periodKey: learnerWeek(dayKey).key,
+        },
+        skipDuplicates: true,
+      });
+      if (count !== 1) return false;
+      await this.advanceDailyQuestAndGrantRewardsTx(
+        userId,
+        await this.weeklyQuest('WEEKLY_HIGH_SCORES'),
+        1,
+        learnerWeek(dayKey).key,
+        tx,
+        { source: 'WEEKLY_QUEST', isCapped: false },
+      );
       return true;
     };
     return externalTx ? run(externalTx) : this.prisma.$transaction(run);

@@ -8,6 +8,8 @@
  */
 
 export const WEEKLY_EXERCISE_CREDIT = 'WEEKLY_EXERCISE';
+/** The week's "Đạt từ 80% ở 5 bài": a different exercise each time, scored 80 percent or more. */
+export const WEEKLY_HIGH_SCORE_CREDIT = 'WEEKLY_HIGH_SCORE';
 export const DAILY_PRONUNCIATION_CREDIT = 'DAILY_PRONUNCIATION';
 
 /**
