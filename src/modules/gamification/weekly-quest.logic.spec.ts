@@ -1,4 +1,5 @@
 import {
+  highScoreMeetsThreshold,
   learnerWeek,
   studyDayCount,
   WEEKLY_QUESTS,
@@ -7,7 +8,7 @@ import {
 const vn = (local: string) => new Date(`${local}+07:00`);
 
 describe('weekly quests', () => {
-  it('gives two quests of 30 Bánh Mì and no XP', () => {
+  it('gives three quests and no XP; the last is the hard one and pays more', () => {
     expect(
       WEEKLY_QUESTS.map((q) => [
         q.type,
@@ -18,7 +19,20 @@ describe('weekly quests', () => {
     ).toEqual([
       ['WEEKLY_STUDY_DAYS', 5, 30, 0],
       ['WEEKLY_EXERCISES', 10, 30, 0],
+      ['WEEKLY_HIGH_SCORES', 5, 50, 0],
     ]);
+  });
+
+  it('counts a high score from 80 percent, on either speaking scale', () => {
+    expect(highScoreMeetsThreshold(79.9)).toBe(false);
+    expect(highScoreMeetsThreshold(80)).toBe(true);
+    expect(highScoreMeetsThreshold(100)).toBe(true);
+    expect(highScoreMeetsThreshold(Number.NaN)).toBe(false);
+    // Speaking is 0-10, or a percent in older rows.
+    expect(highScoreMeetsThreshold(7.9, 'speaking')).toBe(false);
+    expect(highScoreMeetsThreshold(8, 'speaking')).toBe(true);
+    expect(highScoreMeetsThreshold(85, 'speaking')).toBe(true);
+    expect(highScoreMeetsThreshold(Number.NaN, 'speaking')).toBe(false);
   });
 
   it('runs a week from Monday 00:01 to the next Monday 00:01, Vietnam time', () => {

@@ -12,7 +12,11 @@ import { Prisma, QuizType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { GamificationService, getTodayDateKey } from './gamification.service';
 import { quizBanhReward, rewardPercent } from './quiz-reward.logic';
-import { QUIZ_XP_REASON, SPEAKING_XP_REASON } from './weekly-quest.logic';
+import {
+  highScoreMeetsThreshold,
+  QUIZ_XP_REASON,
+  SPEAKING_XP_REASON,
+} from './weekly-quest.logic';
 
 @Injectable()
 export class GamificationListener {
@@ -146,6 +150,14 @@ export class GamificationListener {
           quizCreditScope(payload.quizId, payload.questionId),
           today,
         );
+        // The hard one: the same exercise, but scored from 80 percent.
+        if (highScoreMeetsThreshold(Number(payload.scorePercent ?? 0))) {
+          await this.gamificationService.creditWeeklyHighScore(
+            payload.userId,
+            quizCreditScope(payload.quizId, payload.questionId),
+            today,
+          );
+        }
       }
     } catch (error) {
       this.logger.error(
@@ -444,6 +456,26 @@ export class GamificationListener {
           `weekly:speaking:${payload.submissionId}`,
           async (tx) => {
             await this.gamificationService.creditWeeklyExercise(
+              payload.userId,
+              speakingCreditScope(payload.exerciseId as number),
+              today,
+              tx,
+            );
+          },
+        );
+      }
+      if (
+        payload.submissionId &&
+        payload.exerciseId &&
+        highScoreMeetsThreshold(payload.overallScore, 'speaking')
+      ) {
+        await this.executeRewardEffect(
+          payload.submissionId,
+          payload.userId,
+          'QUEST',
+          `weekly-high:speaking:${payload.submissionId}`,
+          async (tx) => {
+            await this.gamificationService.creditWeeklyHighScore(
               payload.userId,
               speakingCreditScope(payload.exerciseId as number),
               today,

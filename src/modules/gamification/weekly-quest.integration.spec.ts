@@ -114,6 +114,32 @@ describeWithIsolatedDatabase('weekly quests', () => {
     expect(weeklyQuests.map((q) => [q.type, q.currentValue])).toEqual([
       ['WEEKLY_STUDY_DAYS', 0],
       ['WEEKLY_EXERCISES', 10],
+      ['WEEKLY_HIGH_SCORES', 0],
     ]);
+  });
+
+  it('pays the 80 percent quest once, counting different exercises only', async () => {
+    const userId = await newUser('high');
+    const today = getTodayDateKey('Asia/Ho_Chi_Minh');
+    for (let i = 1; i <= 4; i += 1)
+      expect(
+        await service.creditWeeklyHighScore(userId, `QUIZ:${i}`, today),
+      ).toBe(true);
+    // The same exercise again adds nothing.
+    expect(await service.creditWeeklyHighScore(userId, 'QUIZ:1', today)).toBe(
+      false,
+    );
+    expect(await paid(userId)).toEqual([]);
+
+    await Promise.all(
+      [5, 5, 5].map((i) =>
+        service.creditWeeklyHighScore(userId, `SPEAKING:${i}`, today),
+      ),
+    );
+    expect(await paid(userId)).toEqual([{ amount: 50 }]);
+    const { weeklyQuests } = await service.getDashboardToday(userId);
+    expect(
+      weeklyQuests.find((q) => q.type === 'WEEKLY_HIGH_SCORES'),
+    ).toMatchObject({ currentValue: 5, isCompleted: true, rewardBanh: 50 });
   });
 });

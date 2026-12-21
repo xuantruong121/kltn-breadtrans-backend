@@ -27,6 +27,7 @@ describe('GamificationListener', () => {
     assignedQuests: jest.Mock;
     advanceWeeklyExercises: jest.Mock;
     creditWeeklyExercise: jest.Mock;
+    creditWeeklyHighScore: jest.Mock;
     creditPronunciation: jest.Mock;
     syncWeeklyStudyDays: jest.Mock;
     awardPetStudyExp: jest.Mock;
@@ -93,6 +94,7 @@ describe('GamificationListener', () => {
       advanceAssignedQuests: jest.fn().mockResolvedValue(undefined),
       advanceWeeklyExercises: jest.fn().mockResolvedValue(undefined),
       creditWeeklyExercise: jest.fn().mockResolvedValue(true),
+      creditWeeklyHighScore: jest.fn().mockResolvedValue(true),
       creditPronunciation: jest.fn().mockResolvedValue(true),
       syncWeeklyStudyDays: jest.fn().mockResolvedValue(undefined),
       assignedQuests: jest.fn().mockResolvedValue([]),
@@ -459,6 +461,31 @@ describe('GamificationListener', () => {
       ).toHaveBeenLastCalledWith(12, 'QUIZ:49:Q:301', expect.any(String));
     });
 
+    it('only a practice of 80 percent or more counts for the hard weekly quest', async () => {
+      await listener.handleQuizSubmittedEvent({
+        userId: 12,
+        quizId: 50,
+        score: 79,
+        scorePercent: 79,
+        quizType: 'LISTENING_PRACTICE',
+        isFirstSubmission: false,
+      });
+      expect(
+        gamificationServiceMock.creditWeeklyHighScore,
+      ).not.toHaveBeenCalled();
+      await listener.handleQuizSubmittedEvent({
+        userId: 12,
+        quizId: 51,
+        score: 80,
+        scorePercent: 80,
+        quizType: 'LISTENING_PRACTICE',
+        isFirstSubmission: false,
+      });
+      expect(
+        gamificationServiceMock.creditWeeklyHighScore,
+      ).toHaveBeenCalledWith(12, 'QUIZ:51', expect.any(String));
+    });
+
     it('does not assume an event without quiz type is Listening', async () => {
       await listener.handleQuizSubmittedEvent({
         userId: 12,
@@ -615,6 +642,37 @@ describe('GamificationListener', () => {
       );
     });
 
+    it('a speaking answer counts for the hard weekly quest from 8/10, not below', async () => {
+      prismaMock.speakingExercise.findUnique.mockResolvedValue({
+        taskType: 'RESPOND_TO_QUESTION',
+      });
+      await listener.handleSpeakingSubmittedEvent({
+        userId: 15,
+        submissionId: 140,
+        exerciseId: 6,
+        overallScore: 7.9,
+        isSilentOrNoSpeech: false,
+      });
+      expect(
+        gamificationServiceMock.creditWeeklyHighScore,
+      ).not.toHaveBeenCalled();
+      await listener.handleSpeakingSubmittedEvent({
+        userId: 15,
+        submissionId: 141,
+        exerciseId: 6,
+        overallScore: 8,
+        isSilentOrNoSpeech: false,
+      });
+      expect(
+        gamificationServiceMock.creditWeeklyHighScore,
+      ).toHaveBeenCalledWith(
+        15,
+        'SPEAKING:6',
+        expect.any(String),
+        expect.anything(),
+      );
+    });
+
     it('treats a repeated speaking settlement as a ledger NOOP without duplicate side effects', async () => {
       prismaMock.dailyQuest.findMany.mockResolvedValue([]);
       // First settlement records XP, Bánh mì, pet EXP, badge and week count;
@@ -625,6 +683,8 @@ describe('GamificationListener', () => {
         .mockResolvedValueOnce({ count: 1 })
         .mockResolvedValueOnce({ count: 1 })
         .mockResolvedValueOnce({ count: 1 })
+        .mockResolvedValueOnce({ count: 1 })
+        .mockResolvedValueOnce({ count: 0 })
         .mockResolvedValueOnce({ count: 0 })
         .mockResolvedValueOnce({ count: 0 })
         .mockResolvedValueOnce({ count: 0 })
@@ -643,12 +703,15 @@ describe('GamificationListener', () => {
       await listener.handleSpeakingSubmittedEvent(payload);
 
       expect(prismaMock.speakingRewardLedger.createMany).toHaveBeenCalledTimes(
-        10,
+        12,
       );
       expect(gamificationServiceMock.awardXp).toHaveBeenCalledTimes(1);
       expect(gamificationServiceMock.syncBadges).toHaveBeenCalledTimes(1);
       expect(
         gamificationServiceMock.creditWeeklyExercise,
+      ).toHaveBeenCalledTimes(1);
+      expect(
+        gamificationServiceMock.creditWeeklyHighScore,
       ).toHaveBeenCalledTimes(1);
       expect(gamificationServiceMock.awardPetStudyExp).toHaveBeenCalledTimes(1);
       expect(gamificationServiceMock.awardSpeakingReward).toHaveBeenCalledTimes(
