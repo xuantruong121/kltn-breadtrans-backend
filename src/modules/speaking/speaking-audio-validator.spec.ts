@@ -117,4 +117,51 @@ describe('SpeakingAudioValidator - Byte-Level WAV Validation', () => {
     expect(result.quality.isSilent).toBe(false);
     expect(result.quality.rmsDb).toBeGreaterThan(-60);
   });
+
+  describe('speech and noise level (20 ms frames)', () => {
+    /** One second of mono 16 kHz audio: `level(t)` gives the sample in [-1, 1]. */
+    const wavFrom = (seconds: number, level: (t: number) => number): Buffer => {
+      const wav = createWavBuffer({ durationSeconds: seconds, silent: true });
+      const samples = Math.floor(16000 * seconds);
+      for (let i = 0; i < samples; i++) {
+        const v = Math.round(level(i / 16000) * 32767);
+        wav.writeInt16LE(Math.max(-32768, Math.min(32767, v)), 44 + i * 2);
+      }
+      return wav;
+    };
+    const tone = (t: number, amplitude: number) =>
+      Math.sin(2 * Math.PI * 220 * t) * amplitude;
+
+    it('separates the voice from the noise floor when there are pauses', () => {
+      // Half voice at -23 dBFS, half a faint hiss at about -60 dBFS.
+      const wav = wavFrom(2, (t) => tone(t, t < 1 ? 0.1 : 0.0014));
+      const { quality } = validateSpeakingAudio(wav, 'audio/wav');
+      expect(quality.speechDb).toBeGreaterThan(-28);
+      expect(quality.speechDb).toBeLessThan(-18);
+      expect(quality.noiseDb).toBeLessThan(-55);
+      expect(quality.snrDb).toBeGreaterThan(30);
+    });
+
+    it('reports a high noise floor when background noise never stops', () => {
+      // Constant hum at about -30 dBFS with no pause.
+      const wav = wavFrom(2, (t) => tone(t, 0.045));
+      const { quality } = validateSpeakingAudio(wav, 'audio/wav');
+      expect(quality.noiseDb).toBeGreaterThan(-36);
+      expect(quality.snrDb).toBeLessThan(3);
+    });
+
+    it('reports a very low speech level for a whisper', () => {
+      const wav = wavFrom(2, (t) => tone(t, 0.006));
+      const { quality } = validateSpeakingAudio(wav, 'audio/wav');
+      expect(quality.speechDb).toBeLessThan(-46);
+      expect(quality.isSilent).toBe(false);
+    });
+
+    it('keeps isSilent as before for a flat line', () => {
+      const wav = createWavBuffer({ durationSeconds: 1, silent: true });
+      const { quality } = validateSpeakingAudio(wav, 'audio/wav');
+      expect(quality.isSilent).toBe(true);
+      expect(quality.speechDb).toBe(-100);
+    });
+  });
 });

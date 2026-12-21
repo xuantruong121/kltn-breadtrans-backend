@@ -9,6 +9,43 @@ export interface AudioQualityMetrics {
   peakDb: number;
   clippingRatio: number;
   isSilent: boolean;
+  /**
+   * Level of the voice (90th percentile of 20 ms frames) and of the quietest
+   * frames (10th percentile), in dBFS. The client turns these into "too quiet"
+   * or "noisy room" notes; rows saved before 2026-12-21 do not have them.
+   */
+  speechDb: number;
+  noiseDb: number;
+  snrDb: number;
+}
+
+/** 20 ms at 16 kHz. */
+const LEVEL_FRAME_SAMPLES = 320;
+
+function frameDb(sumSquare: number, count: number): number {
+  const rms = Math.sqrt(sumSquare / (count || 1));
+  return rms > 1e-7 ? 20 * Math.log10(rms) : -100;
+}
+
+/** Frame levels in dBFS, for the pure level summary below. */
+function frameLevels(buffer: Buffer, offset: number, sampleCount: number) {
+  const levels: number[] = [];
+  for (let start = 0; start < sampleCount; start += LEVEL_FRAME_SAMPLES) {
+    const end = Math.min(start + LEVEL_FRAME_SAMPLES, sampleCount);
+    let sum = 0;
+    for (let i = start; i < end; i++) {
+      const v = buffer.readInt16LE(offset + i * 2) / 32768.0;
+      sum += v * v;
+    }
+    levels.push(frameDb(sum, end - start));
+  }
+  return levels;
+}
+
+function percentile(sorted: number[], p: number): number {
+  if (sorted.length === 0) return -100;
+  const index = Math.min(sorted.length - 1, Math.floor(p * sorted.length));
+  return sorted[index];
 }
 
 export interface AudioValidationResult {
@@ -200,6 +237,13 @@ export function validateSpeakingAudio(
   // Detect silence: virtually flat line or zero amplitude
   const isSilent = peak < 0.001 || rms < 0.0003;
 
+  const levels = frameLevels(buffer, dataChunkOffset, sampleCount).sort(
+    (a, b) => a - b,
+  );
+  const speechDb = Number(percentile(levels, 0.9).toFixed(2));
+  const noiseDb = Number(percentile(levels, 0.1).toFixed(2));
+  const snrDb = Number((speechDb - noiseDb).toFixed(2));
+
   return {
     isValid: true,
     durationMs,
@@ -213,6 +257,9 @@ export function validateSpeakingAudio(
       peakDb,
       clippingRatio: Number(clippingRatio.toFixed(4)),
       isSilent,
+      speechDb,
+      noiseDb,
+      snrDb,
     },
   };
 }
